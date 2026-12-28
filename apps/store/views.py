@@ -41,7 +41,7 @@ from .serializers import (
     AdminOrderStatusUpdateSerializer,
 )
 from .services import StoreService
-from .models import Product as ProductModel, Order, OrderStatusHistory
+from .models import Category, Product as ProductModel, Order
 from .payments import PaystackService
 from .tasks import process_successful_payment
 
@@ -57,15 +57,21 @@ class CategoryViewSet(ViewSet):
     """
     GET /store/categories/        — list active categories (public)
     POST /store/categories/       — create category (admin only)
+    PATCH /store/categories/<id>/ — rename, describe, hide or show (admin only)
     """
 
     def get_permissions(self):
-        if self.action == "create":
+        if self.action in ("create", "partial_update"):
             return [IsAuthenticated(), IsAdmin()]
         return [AllowAny()]
 
     def list(self, request):
-        categories = StoreService.list_active_categories()
+        """Active categories; admins can add ?include_hidden=true."""
+        is_admin = request.user.is_authenticated and request.user.is_admin
+        if is_admin and request.query_params.get("include_hidden") == "true":
+            categories = Category.objects.all()
+        else:
+            categories = StoreService.list_active_categories()
         return success(CategorySerializer(categories, many=True).data)
 
     def create(self, request):
@@ -73,6 +79,13 @@ class CategoryViewSet(ViewSet):
         serializer.is_valid(raise_exception=True)
         category = StoreService.create_category(request.user, serializer.validated_data)
         return success(CategorySerializer(category).data, status.HTTP_201_CREATED)
+
+    def partial_update(self, request, pk=None):
+        category = Category.objects.filter(pk=pk).first()
+        serializer = CategorySerializer(category, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        category = StoreService.update_category(request.user, pk, serializer.validated_data)
+        return success(CategorySerializer(category).data)
 
 
 class ProductViewSet(ViewSet):
@@ -121,7 +134,7 @@ class ProductViewSet(ViewSet):
         return success(ProductDetailSerializer(product).data, status.HTTP_201_CREATED)
 
     def retrieve(self, request, pk=None):
-        product = StoreService.get_product_by_id(pk)
+        product = StoreService.get_product_by_id(pk, request.user)
         return success(ProductDetailSerializer(product).data)
 
     def partial_update(self, request, pk=None):
@@ -360,21 +373,9 @@ class AdminOrderViewSet(ViewSet):
         )
         serializer.is_valid(raise_exception=True)
 
-        old_status = order.status
         new_status = serializer.validated_data["status"]
-        note = serializer.validated_data.get("note", "")
-
-        if new_status == Order.Status.CANCELLED:
-            StoreService._restock(order)  # nothing has shipped yet at this point
-        order.status = new_status
-        order.save(update_fields=["status", "updated_at"])
-
-        OrderStatusHistory.objects.create(
-            order=order,
-            from_status=old_status,
-            to_status=new_status,
-            changed_by=request.user,
-            note=note,
+        order = StoreService.change_status(
+            request.user, pk, new_status, serializer.validated_data.get("note", "")
         )
 
         # Fire shipped email to customer
@@ -538,6 +539,15 @@ class PaystackWebhookView(APIView):
                     currency=event_data.get("currency"),
                 )
                 logger.info("Dispatched process_successful_payment for ref=%s", ref)
+
+        elif event == "refund.failed":
+            event_data = data.get("data") or {}
+            payment = event_data.get("transaction")
+            payment = payment if isinstance(payment, dict) else {"id": payment}
+            StoreService.record_failed_refund(
+                reference=event_data.get("transaction_reference") or payment.get("reference") or "",
+                transaction_id=payment.get("id") or "",
+            )
 
         # Always return 200 to Paystack — including for unhandled event types.
         # A non-200 response causes Paystack to retry the webhook indefinitely.

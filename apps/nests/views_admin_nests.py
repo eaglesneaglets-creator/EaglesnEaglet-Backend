@@ -33,6 +33,7 @@ class AdminNestViewSet(ViewSet):
     GET    /admin/nests/{id}/                      → nest detail (members + content + activity)
     GET    /admin/nests/{id}/activity/            → paginated activity log
     PATCH  /admin/nests/{id}/archive/             → archive (soft-delete + deactivate)
+    PATCH  /admin/nests/{id}/restore/             → reopen an archived nest
     DELETE /admin/nests/{id}/members/{mid}/       → remove a member
     """
 
@@ -91,6 +92,12 @@ class AdminNestViewSet(ViewSet):
     @action(detail=True, methods=["patch"], url_path="archive")
     def archive(self, request, pk=None):
         nest = NestAdminService.archive_nest(request.user, pk)
+        nest.annotated_member_count = nest.member_count
+        return Response({"success": True, "data": AdminNestListSerializer(nest).data})
+
+    @action(detail=True, methods=["patch"], url_path="restore")
+    def restore(self, request, pk=None):
+        nest = NestAdminService.restore_nest(request.user, pk)
         nest.annotated_member_count = nest.member_count
         return Response({"success": True, "data": AdminNestListSerializer(nest).data})
 

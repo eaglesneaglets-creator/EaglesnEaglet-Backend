@@ -145,8 +145,18 @@ class ContentService:
         else:
             qs = ContentModule.objects.filter(nest__isnull=True).select_related("created_by").prefetch_related("items")
 
-        if user and user.role == "eaglet":
-            qs = qs.filter(is_published=True)
+        if user is not None and not user.is_admin:
+            # Others' drafts stay private, and nest-only modules stay in the nest.
+            from apps.nests.models import NestMembership
+
+            own_nests = NestMembership.objects.filter(
+                user=user, status__in=("active", "inactive"),
+            ).values("nest_id")
+            shared = Q(nest__isnull=True) | Q(visibility="all_mentees") | Q(nest_id__in=own_nests)
+            readable = Q(is_published=True) & shared
+            if user.role == "eagle":
+                readable |= Q(created_by=user) | Q(nest__eagle=user)
+            qs = qs.filter(readable)
 
         if visibility:
             qs = qs.filter(visibility=visibility)

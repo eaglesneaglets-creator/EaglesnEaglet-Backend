@@ -118,6 +118,52 @@ class PaystackService:
         }
 
     @staticmethod
+    def refund(order) -> None:
+        """Return the full amount of an order's payment to the customer.
+
+        Raises ValidationError if Paystack does not accept the refund. Asking
+        again for a payment that is already being returned counts as success, so
+        a retry after a lost reply is safe.
+        """
+        from paystack.api.refund_ import Refund  # lazy import
+        PaystackService._configure()
+
+        try:
+            response = Refund.create(
+                transaction=order.paystack_transaction_id,
+                amount=int(order.total_amount * 100),
+                merchant_note=f"Order {order.id}",
+            )
+            if getattr(response, "status", False):
+                logger.info("Refund requested for order %s", order.id)
+                return
+            reason = getattr(response, "message", "no reply")
+        except Exception as exc:
+            reason = exc
+        if PaystackService._is_reversed(order):
+            logger.info("Order %s was already being refunded", order.id)
+            return
+        logger.error("Paystack refund failed for order %s: %s", order.id, reason)
+        raise ValidationError({
+            "payment": "Paystack did not accept the refund, so the order was not changed. "
+                       "Check your Paystack balance and try again."
+        })
+
+    @staticmethod
+    def _is_reversed(order) -> bool:
+        """Whether Paystack shows the order's payment as returned or being returned."""
+        references = set(order.payment_attempts.values_list("reference", flat=True))
+        references.add(order.paystack_reference)
+        for reference in filter(None, references):
+            try:
+                payment = PaystackService.verify_payment(reference)
+            except ValidationError:
+                continue
+            if str(payment.get("id")) == order.paystack_transaction_id:
+                return str(payment.get("status", "")).startswith("revers")
+        return False
+
+    @staticmethod
     def validate_webhook_signature(payload: bytes, signature: str) -> bool:
         """
         Validate a Paystack webhook HMAC-SHA512 signature.

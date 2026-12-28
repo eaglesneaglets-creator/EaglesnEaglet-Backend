@@ -31,6 +31,7 @@ class NestActivity(TimestampMixin, models.Model):
         POST_CREATED = "post_created", "Post created"
         NEST_CREATED = "nest_created", "Nest created"
         NEST_ARCHIVED = "nest_archived", "Nest archived"
+        NEST_RESTORED = "nest_restored", "Nest restored"
         MENTOR_ACTION = "mentor_action", "Mentor action"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
