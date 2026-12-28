@@ -24,12 +24,13 @@ class ProductImageSerializer(serializers.ModelSerializer):
 class ProductListSerializer(serializers.ModelSerializer):
     """Compact product for grid view."""
     category_name = serializers.CharField(source="category.name", read_only=True, default=None)
+    category_slug = serializers.CharField(source="category.slug", read_only=True, default=None)
     primary_image = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
         fields = [
-            "id", "name", "slug", "category_name", "price",
+            "id", "name", "slug", "category_name", "category_slug", "price",
             "stock_quantity", "status", "primary_image", "created_at",
         ]
 
@@ -88,7 +89,8 @@ class CartItemSerializer(serializers.ModelSerializer):
         return obj.product.price * obj.quantity
 
     def get_primary_image(self, obj):
-        img = next((i for i in obj.product.images.all() if i.is_primary), None)
+        images = list(obj.product.images.all())
+        img = next((i for i in images if i.is_primary), images[0] if images else None)
         return img.image_url if img else None
 
 
@@ -170,8 +172,16 @@ class OrderDetailSerializer(serializers.ModelSerializer):
         ]
 
 
+class ShippingAddressSerializer(serializers.Serializer):
+    """Where to deliver. The same keys are used by the admin order page and emails."""
+    street = serializers.CharField(max_length=200)
+    city = serializers.CharField(max_length=100)
+    region = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    phone = serializers.CharField(max_length=30)
+
+
 class CreateOrderSerializer(serializers.Serializer):
-    shipping_address = serializers.DictField(required=False, default=dict)
+    shipping_address = ShippingAddressSerializer(required=False)
 
 
 # ─── Admin Order Serializers ──────────────────────────────────────────────────

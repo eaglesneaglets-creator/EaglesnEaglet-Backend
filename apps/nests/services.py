@@ -761,8 +761,10 @@ class EnrollmentService:
         exit_req.save(update_fields=[
             "status", "decided_by", "decided_at", "decision_note", "updated_at",
         ])
-        if approve:
-            enrollment = exit_req.enrollment
+        # A request can outlive its enrollment: approving it late must not turn
+        # a completed or released enrollment into an opted-out one.
+        enrollment = exit_req.enrollment
+        if approve and enrollment.status == ProgramEnrollment.Status.ACTIVE:
             enrollment.status = ProgramEnrollment.Status.OPTED_OUT
             enrollment.ended_at = timezone.now()
             enrollment.ended_by = decider
@@ -791,6 +793,7 @@ class EnrollmentService:
             .select_related("program__nest")
             .first()
         )
+        progress = active.progress_summary() if active else {}
         return {
             "has_active_program": bool(active),
             "active_program": (
@@ -805,10 +808,11 @@ class EnrollmentService:
                     "nest_id": str(active.program.nest_id),
                     "nest_name": active.program.nest.name,
                     "started_at": active.started_at,
-                    # Snapshot taken at approval — single source of truth for
-                    # required objective/rule counts regardless of later edits.
-                    "objectives_count": len((active.rules_snapshot or {}).get("objectives", [])),
-                    "objectives_completed": 0,  # TODO wire real evaluator in next plan
+                    "objectives_count": progress["objectives_count"],
+                    "objectives_completed": progress["objectives_completed"],
+                    "exit_requested": active.exit_requests.filter(
+                        status=ProgramExitRequest.Status.PENDING
+                    ).exists(),
                 } if active else None
             ),
             "pending_program_request": (

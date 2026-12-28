@@ -21,6 +21,7 @@ from core.throttling import BurstRateThrottle, LoginRateThrottle, RegisterRateTh
 logger = logging.getLogger(__name__)
 
 from ..models import User, MentorKYC, EagletProfile
+from ..services.sessions import revoke_all_refresh_tokens, rotate_refresh_token
 from ..serializers import (
     CustomTokenObtainPairSerializer,
     UserSerializer,
@@ -297,12 +298,7 @@ class CustomTokenRefreshView(TokenRefreshView):
             }, status=status.HTTP_401_UNAUTHORIZED)
 
         try:
-            from rest_framework_simplejwt.serializers import TokenRefreshSerializer
-            serializer = TokenRefreshSerializer(data={'refresh': refresh_token})
-            serializer.is_valid(raise_exception=True)
-
-            access = serializer.validated_data.get('access')
-            rotated_refresh = serializer.validated_data.get('refresh')  # present when ROTATE_REFRESH_TOKENS=True
+            access, rotated_refresh = rotate_refresh_token(refresh_token)
 
             api_response = Response({
                 'success': True,
@@ -506,6 +502,7 @@ class PasswordResetConfirmView(APIView):
                 password_reset_token=User._hash_token(token),
             )
             if user.reset_password(token, new_password):
+                revoke_all_refresh_tokens(user)
                 return Response({
                     'success': True,
                     'message': 'Password reset successfully. You can now log in.'
@@ -547,7 +544,12 @@ class PasswordChangeView(APIView):
         setting_initial = not request.user.has_usable_password()
         serializer.save()
 
-        return Response({
+        # Sign out every other device, then re-issue tokens for this one so the
+        # person who changed the password stays signed in.
+        revoke_all_refresh_tokens(request.user)
+        refresh = RefreshToken.for_user(request.user)
+
+        response = Response({
             'success': True,
             'message': (
                 'Password set successfully.'
@@ -555,6 +557,8 @@ class PasswordChangeView(APIView):
                 else 'Password changed successfully.'
             ),
         })
+        _set_auth_cookies(response, str(refresh.access_token), str(refresh))
+        return response
 
 
 # =============================================================================

@@ -20,6 +20,10 @@ from rest_framework.exceptions import ValidationError
 logger = logging.getLogger(__name__)
 
 
+class PaymentOutcomeUnknown(Exception):
+    """Hubtel may or may not have accepted the request (timeout, 5xx, bad reply)."""
+
+
 class HubtelClient:
     """
     Thin wrapper around the Hubtel Receive Money API.
@@ -104,7 +108,8 @@ class HubtelClient:
 
         Hubtel dispatches a USSD/prompt to the user's phone.
         Returns the raw Hubtel response dict.
-        Raises ValidationError on API or network errors.
+        Raises ValidationError when the payment was definitely not started, and
+        PaymentOutcomeUnknown when we cannot tell.
         """
         account = settings.HUBTEL_POS_SALES_ID or settings.HUBTEL_MERCHANT_ID or ''
         url = cls.BASE_URL.format(account=account)
@@ -141,14 +146,20 @@ class HubtelClient:
                 exc.response.status_code,
                 exc.response.text[:500],
             )
+            if exc.response.status_code >= 500:
+                raise PaymentOutcomeUnknown(reference) from exc
             raise ValidationError(
                 {"payment": "Payment provider rejected the request. Please check your phone number and try again."}
             )
-        except requests.RequestException as exc:
-            logger.error("Hubtel network error for reference %s: %s", reference, exc)
+        except requests.ConnectTimeout as exc:
+            # The connection never opened, so nothing was sent.
+            logger.error("Hubtel unreachable for reference %s: %s", reference, exc)
             raise ValidationError(
                 {"payment": "Unable to reach the payment provider. Please try again."}
             )
+        except requests.RequestException as exc:
+            logger.error("Hubtel outcome unknown for reference %s: %s", reference, exc)
+            raise PaymentOutcomeUnknown(reference) from exc
 
     @classmethod
     def check_transaction_status(cls, client_reference: str) -> dict:

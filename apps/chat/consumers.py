@@ -154,6 +154,23 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
         await self.channel_layer.group_send(
             self.group_name, {"type": "chat_message", "data": payload}
         )
+        await self._tell_other_participants(conversation)
+
+    async def _tell_other_participants(self, conversation):
+        """Refresh the unread badge of people who don't have this chat open.
+
+        Uses their notification socket, which is open on every page.
+        """
+        others = await database_sync_to_async(
+            lambda: list(
+                conversation.participants.exclude(id=self.user.id).values_list("id", flat=True)
+            )
+        )()
+        for user_id in others:
+            await self.channel_layer.group_send(f"notifications_{user_id}", {
+                "type": "notification_message",
+                "data": {"event": "chat.unread", "conversation": str(conversation.id)},
+            })
 
     async def _handle_mark_read(self):
         from apps.chat.models import Conversation

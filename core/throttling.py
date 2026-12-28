@@ -5,6 +5,7 @@ Rate limiting for API endpoints.
 """
 
 from rest_framework.throttling import SimpleRateThrottle
+from rest_framework_simplejwt.state import token_backend
 
 
 class BurstRateThrottle(SimpleRateThrottle):
@@ -63,16 +64,20 @@ class RefreshRateThrottle(SimpleRateThrottle):
 
     The refresh endpoint is unauthenticated (it reads the httpOnly refresh
     cookie), so a stolen refresh token could otherwise spin fresh access tokens
-    unbounded. Throttle by IP to cap automated token-minting abuse.
+    unbounded. Throttle per signed-in user, so people sharing one connection
+    (a school, church or office) don't use up each other's allowance on page
+    loads. Requests without a genuine token are throttled by IP.
     """
 
     scope = 'refresh'
 
     def get_cache_key(self, request, view):
-        return self.cache_format % {
-            'scope': self.scope,
-            'ident': self.get_ident(request)
-        }
+        raw = request.COOKIES.get('refresh_token') or request.data.get('refresh')
+        try:
+            ident = f"user-{token_backend.decode(raw, verify=True)['user_id']}"
+        except Exception:  # missing, forged or expired
+            ident = self.get_ident(request)
+        return self.cache_format % {'scope': self.scope, 'ident': ident}
 
 
 class PasswordResetThrottle(SimpleRateThrottle):

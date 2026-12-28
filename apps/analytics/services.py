@@ -14,7 +14,8 @@ from django.db.models import Count, Sum, Q, Avg
 from django.db.models.functions import TruncWeek
 from django.utils import timezone
 
-from apps.nests.models import Nest, NestMembership, MentorshipRequest
+from apps.nests.models import Nest, NestMembership
+from apps.nests.models_program import ProgramEnrollment
 from apps.content.models import ContentModule, ContentProgress
 from apps.points.models import PointTransaction
 from apps.points.services import PointService
@@ -63,8 +64,8 @@ class AnalyticsService:
             nest_id__in=nest_ids, status="active"
         ).exclude(user=eagle).values("user").distinct().count()
 
-        pending_requests = MentorshipRequest.objects.filter(
-            nest_id__in=nest_ids, status="pending"
+        pending_requests = ProgramEnrollment.objects.filter(
+            program__nest_id__in=nest_ids, status=ProgramEnrollment.Status.PENDING
         ).count()
 
         total_modules = ContentModule.objects.filter(
@@ -207,8 +208,8 @@ class AnalyticsService:
                     "progress": m.progress_percentage,
                 })
 
-        pending_requests = MentorshipRequest.objects.filter(
-            eaglet=eaglet, status="pending"
+        pending_requests = ProgramEnrollment.objects.filter(
+            mentee=eaglet, status=ProgramEnrollment.Status.PENDING
         ).count()
 
         # Recent Content Items from modules in the eaglet's joined nests

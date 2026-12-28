@@ -162,6 +162,30 @@ class AssignmentSerializer(serializers.ModelSerializer):
         return submission.status if submission else None
 
 
+class AssignmentDetailSerializer(AssignmentSerializer):
+    """One assignment with the requester's own latest submission."""
+
+    latest_submission = serializers.SerializerMethodField()
+    submissions_left = serializers.SerializerMethodField()
+
+    class Meta(AssignmentSerializer.Meta):
+        fields = [*AssignmentSerializer.Meta.fields, "latest_submission", "submissions_left"]
+        read_only_fields = fields
+
+    def get_latest_submission(self, obj):
+        submission = (
+            obj.submissions.filter(user=self.context["request"].user)
+            .select_related("user", "assignment", "graded_by")
+            .order_by("-submitted_at")
+            .first()
+        )
+        return AssignmentSubmissionSerializer(submission).data if submission else None
+
+    def get_submissions_left(self, obj):
+        from .services import ProgressService
+        return ProgressService.submissions_left(self.context["request"].user, obj)
+
+
 class AssignmentCreateSerializer(serializers.Serializer):
     """Write serializer for creating a standalone assignment."""
 
@@ -174,6 +198,20 @@ class AssignmentCreateSerializer(serializers.Serializer):
     allowed_file_types = serializers.ListField(
         child=serializers.CharField(), default=list
     )
+
+
+class AssignmentUpdateSerializer(serializers.ModelSerializer):
+    """Fields a mentor may edit after creating an assignment."""
+
+    max_submissions = serializers.IntegerField(min_value=1)
+    allowed_file_types = serializers.ListField(child=serializers.CharField())
+
+    class Meta:
+        model = Assignment
+        fields = [
+            "title", "description", "due_date", "points_value",
+            "max_submissions", "allowed_file_types",
+        ]
 
 
 # ---------------------------------------------------------------------------

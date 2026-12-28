@@ -100,21 +100,21 @@ class TestGetMessages:
         ChatService.create_message(conv, eagle, "First")
         ChatService.create_message(conv, eaglet, "Second")
         messages = ChatService.get_messages(conv, eagle)
-        assert list(messages.values_list("content", flat=True)) == ["First", "Second"]
+        assert [m.content for m in messages] == ["First", "Second"]
 
     def test_soft_deleted_messages_excluded(self, eagle, eaglet):
         conv = ChatService.get_or_create_dm(eagle, eaglet)
         msg = ChatService.create_message(conv, eagle, "To delete")
         msg.soft_delete()
         messages = ChatService.get_messages(conv, eagle)
-        assert messages.count() == 0
+        assert messages == []
 
     def test_cursor_pagination(self, eagle, eaglet):
         conv = ChatService.get_or_create_dm(eagle, eaglet)
         msgs = [ChatService.create_message(conv, eagle, f"msg {i}") for i in range(5)]
         # Get messages before the 4th message
         result = ChatService.get_messages(conv, eagle, before_id=msgs[3].id, limit=10)
-        assert result.count() == 3  # msgs 0, 1, 2
+        assert [m.content for m in result] == ["msg 0", "msg 1", "msg 2"]
 
 
 class TestMarkRead:

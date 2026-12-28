@@ -114,18 +114,7 @@ class AccountDeleteView(APIView):
         serializer = AccountDeleteSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
 
-        user = request.user
-        user_id = user.id
-        user.soft_delete()
+        from ..services.account_deletion import delete_account
 
-        try:
-            from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
-            tokens = OutstandingToken.objects.filter(user_id=user_id)
-            for t in tokens:
-                BlacklistedToken.objects.get_or_create(token=t)
-        except Exception as exc:
-            logger.warning("Could not blacklist tokens for deleted user %s: %s", user_id, exc)
-
-        logger.info("User %s soft-deleted account", user_id)
-
+        delete_account(request.user)
         return Response({'success': True, 'message': 'Account deleted.'})

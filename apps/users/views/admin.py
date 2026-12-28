@@ -920,8 +920,13 @@ class AdminSuspendUserView(APIView):
                 }
             }, status=status.HTTP_404_NOT_FOUND)
 
-        # Can't suspend admins
-        if user.role == 'admin':
+        # Superadmins and legacy admins can't be suspended at all. A mentor or
+        # mentee who also holds admin rights can only be suspended by a superadmin.
+        if (
+            user.role == 'admin'
+            or user.is_superuser
+            or (user.is_admin and not request.user.is_superuser)
+        ):
             return Response({
                 'success': False,
                 'error': {

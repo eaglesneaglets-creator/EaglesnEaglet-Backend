@@ -151,6 +151,24 @@ class Order(TimestampMixin, models.Model):
         return f"Order {self.id} — {customer} ({self.status})"
 
 
+class PaymentAttempt(TimestampMixin, models.Model):
+    """One Paystack reference issued for an order.
+
+    Every "Pay" click gets a new reference, and the customer can still pay on an
+    earlier Paystack page, so each reference must stay linked to its order.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="payment_attempts")
+    reference = models.CharField(max_length=100, unique=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.reference} for order {self.order_id}"
+
+
 class OrderItem(TimestampMixin, models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="items")

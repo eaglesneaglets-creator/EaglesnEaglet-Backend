@@ -5,7 +5,9 @@ API endpoints for campaigns, Hubtel donation flow, and analytics.
 """
 
 import logging
+from datetime import timedelta
 
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.generics import ListAPIView
@@ -14,14 +16,17 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ViewSet
 
-from core.permissions.roles import IsEagleOrAdmin, IsSuperAdmin
+from core.pagination import StandardResultsSetPagination
+from core.permissions.roles import IsApprovedMember, IsEagleOrAdmin, IsSuperAdmin
 
 from .models import Donation
 from .serializers import (
+    AdminDonationFilterSerializer,
     CampaignCreateSerializer,
     CampaignDetailSerializer,
     CampaignListSerializer,
     DonationHistorySerializer,
+    DonationSerializer,
     InitiateDonationSerializer,
 )
 from .services import DonationService, OtpService
@@ -39,7 +44,7 @@ class CampaignViewSet(ViewSet):
 
     def get_permissions(self):
         if self.action in ("create", "partial_update", "destroy"):
-            return [IsAuthenticated(), IsEagleOrAdmin()]
+            return [IsAuthenticated(), IsEagleOrAdmin(), IsApprovedMember()]
         return [AllowAny()]
 
     def list(self, request):
@@ -137,6 +142,18 @@ class InitiateDonationView(APIView):
 
         donor = request.user if request.user.is_authenticated else None
 
+        # A repeat of a request we already handled: return that donation. Checked
+        # before the OTP, because the first request used the OTP up.
+        existing = DonationService.find_by_idempotency_key(
+            serializer.validated_data.get("idempotency_key"),
+            serializer.validated_data["phone_number"],
+        )
+        if existing:
+            return Response(
+                {"success": True, "data": DonationService.donation_response(existing)},
+                status=status.HTTP_200_OK,
+            )
+
         # Anonymous donors must have a valid OTP verified token
         if donor is None:
             otp_token = request.data.get("otp_token", "").strip()
@@ -204,7 +221,7 @@ class HubtelPaymentCallbackView(APIView):
             signed = True
 
         try:
-            donation = DonationService.process_callback(
+            DonationService.process_callback(
                 request.data, verify_with_provider=not signed,
             )
         except (NotFound, ValidationError) as exc:
@@ -216,14 +233,6 @@ class HubtelPaymentCallbackView(APIView):
             logger.exception("Error processing Hubtel callback: %s", exc)
             # Always return 200 to Hubtel to prevent retries on our errors
             return Response({"status": "error"}, status=status.HTTP_200_OK)
-
-        if donation.status == Donation.Status.SUCCESS:
-            # Fire async confirmation tasks (imported lazily to avoid circular imports)
-            try:
-                from .tasks import send_donation_confirmation_email
-                send_donation_confirmation_email.delay(str(donation.id))
-            except Exception:
-                logger.warning("Failed to enqueue confirmation email for donation %s", donation.id)
 
         return Response({"status": "received"}, status=status.HTTP_200_OK)
 
@@ -334,6 +343,33 @@ class MyDonationsView(ListAPIView):
         return Response({"success": True, "data": serializer.data})
 
 
+class AdminDonationListView(ListAPIView):
+    """
+    GET /api/v1/donations/admin/donations/?days=30&min_amount=50&status=success
+
+    Every donation, newest first. Financial data: superadmin only.
+    """
+
+    permission_classes = [IsAuthenticated, IsSuperAdmin]
+    serializer_class = DonationSerializer
+    pagination_class = StandardResultsSetPagination
+
+    def get_queryset(self):
+        filters = AdminDonationFilterSerializer(data=self.request.query_params)
+        filters.is_valid(raise_exception=True)
+        chosen = filters.validated_data
+        donations = Donation.objects.select_related("campaign").order_by("-created_at", "id")
+        if "days" in chosen:
+            donations = donations.filter(
+                created_at__gte=timezone.now() - timedelta(days=chosen["days"])
+            )
+        if "min_amount" in chosen:
+            donations = donations.filter(amount__gte=chosen["min_amount"])
+        if "status" in chosen:
+            donations = donations.filter(status=chosen["status"])
+        return donations
+
+
 class AdminDonationStatsView(APIView):
     """
     GET /api/v1/donations/admin/stats/
@@ -346,7 +382,6 @@ class AdminDonationStatsView(APIView):
     permission_classes = [IsAuthenticated, IsSuperAdmin]
 
     def get(self, request):
-        from .serializers import DonationSerializer
         stats = DonationService.get_admin_stats()
         # Serialize recent_donations queryset
         stats["recent_donations"] = DonationSerializer(

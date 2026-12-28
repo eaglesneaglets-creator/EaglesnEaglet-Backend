@@ -11,6 +11,7 @@ from rest_framework.test import APIClient
 
 from apps.nests.models import Nest, MentorshipRequest
 from apps.nests.models_program import Program, ProgramEnrollment
+from core.testing import approve_member
 
 User = get_user_model()
 
@@ -25,10 +26,10 @@ def eagle(db):
 
 @pytest.fixture
 def eaglet(db):
-    return User.objects.create_user(
+    return approve_member(User.objects.create_user(
         email="eaglet.legacy@test.com", password="pass",
         role=User.Role.EAGLET, first_name="Eaglet", last_name="Legacy",
-    )
+    ))
 
 
 @pytest.fixture

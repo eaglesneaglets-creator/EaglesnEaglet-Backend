@@ -1112,7 +1112,7 @@ class MenteeKYCListSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'user_id', 'user_email', 'user_full_name',
             'display_picture', 'status', 'completion_percentage',
-            'country', 'city', 'employment_status',
+            'country', 'city', 'employment_status', 'mentorship_types',
             'submitted_at', 'days_pending', 'priority',
             'created_at',
         ]

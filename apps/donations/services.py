@@ -7,19 +7,24 @@ Business logic for campaign management and Hubtel mobile money donation flow.
 import logging
 import random
 import uuid
+from datetime import timedelta
 
 from django.conf import settings
 from django.core.cache import cache
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
+from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 
-from .hubtel import HubtelClient, HubtelSMSClient
+from .hubtel import HubtelClient, HubtelSMSClient, PaymentOutcomeUnknown
 from .models import Campaign, Donation
 
 logger = logging.getLogger(__name__)
 
 
 class DonationService:
+
+    # How long a mobile money prompt can still be approved (generous).
+    PROMPT_LIFETIME = timedelta(minutes=30)
 
     # ------------------------------------------------------------------
     # Campaigns
@@ -83,7 +88,28 @@ class DonationService:
     # ------------------------------------------------------------------
 
     @staticmethod
-    @transaction.atomic
+    def find_by_idempotency_key(key, phone_number: str) -> Donation | None:
+        """Return the donation already created for this key and phone, if any."""
+        if not key:
+            return None
+        return Donation.objects.filter(
+            idempotency_key=key,
+            phone_number=HubtelClient.format_phone(phone_number),
+        ).first()
+
+    @staticmethod
+    def donation_response(donation: Donation) -> dict:
+        return {
+            "donation_id": str(donation.id),
+            "reference": donation.hubtel_reference,
+            "status": donation.status,
+            "message": (
+                "A payment prompt has been sent to your phone. "
+                "Please approve the payment to complete your donation."
+            ),
+        }
+
+    @staticmethod
     def initiate_donation(
         campaign_id,
         amount,
@@ -94,10 +120,15 @@ class DonationService:
         message: str,
         donor=None,
         network: str = None,
+        idempotency_key=None,
     ) -> dict:
         """
         Create a pending Donation and call the Hubtel API to send a
         mobile money prompt to the donor's phone.
+
+        Deliberately NOT one transaction: the row must be committed before
+        Hubtel is called, so a charge can always be matched to a donation even
+        if our request times out or the callback arrives first.
 
         Returns a dict with donation_id, reference, and a user-facing message.
         The actual status update happens via the Hubtel callback webhook.
@@ -112,20 +143,31 @@ class DonationService:
         channel = network or HubtelClient.detect_channel(phone)
         reference = f"DON-{uuid.uuid4().hex[:12].upper()}"
 
-        donation = Donation.objects.create(
-            campaign=campaign,
-            donor=donor,
-            amount=amount,
-            phone_number=phone,
-            donor_name=donor_name,
-            hubtel_reference=reference,
-            frequency=frequency,
-            is_anonymous=is_anonymous,
-            message=message,
-            status=Donation.Status.PENDING,
-        )
+        try:
+            with transaction.atomic():
+                donation = Donation.objects.create(
+                    campaign=campaign,
+                    donor=donor,
+                    amount=amount,
+                    phone_number=phone,
+                    donor_name=donor_name,
+                    hubtel_reference=reference,
+                    frequency=frequency,
+                    is_anonymous=is_anonymous,
+                    message=message,
+                    status=Donation.Status.PENDING,
+                    idempotency_key=idempotency_key,
+                )
+        except IntegrityError:
+            # The same request arrived twice at once; the other one is handling it.
+            existing = DonationService.find_by_idempotency_key(idempotency_key, phone)
+            if existing is None:
+                raise ValidationError({"payment": "Please start your donation again."})
+            return DonationService.donation_response(existing)
 
         callback_url = f"{settings.BACKEND_URL}/api/v1/donations/callback/payment/"
+        # Only a still-pending row may be changed below: the callback can win the race.
+        pending = Donation.objects.filter(id=donation.id, status=Donation.Status.PENDING)
 
         try:
             hubtel_response = HubtelClient.initiate_payment(
@@ -136,21 +178,26 @@ class DonationService:
                 donor_name=donor_name,
                 callback_url=callback_url,
             )
+        except ValidationError:
+            # Hubtel definitely did not start this payment.
+            pending.update(status=Donation.Status.FAILED)
+            raise
+        except PaymentOutcomeUnknown:
+            # The donor may still get a prompt. Keep the donation pending so the
+            # callback or a status check can settle it.
+            logger.warning("Donation %s left pending: Hubtel outcome unknown", reference)
+        else:
             # v1 API returns TransactionId at top level; v2 returns Data.SessionId
             session_id = (
                 hubtel_response.get("TransactionId")
-                or hubtel_response.get("Data", {}).get("SessionId", "")
+                or (hubtel_response.get("Data") or {}).get("SessionId", "")
             )
             if session_id:
-                donation.hubtel_session_id = session_id
-                donation.status = Donation.Status.PROCESSING
-                donation.save(update_fields=["hubtel_session_id", "status"])
-        except ValidationError:
-            # Mark as failed if Hubtel rejected the request immediately
-            donation.status = Donation.Status.FAILED
-            donation.save(update_fields=["status"])
-            raise
+                pending.update(
+                    hubtel_session_id=session_id, status=Donation.Status.PROCESSING,
+                )
 
+        donation.refresh_from_db()
         logger.info(
             "Donation initiated: reference=%s campaign=%s amount=%s %s",
             reference,
@@ -158,16 +205,7 @@ class DonationService:
             amount,
             campaign.currency,
         )
-
-        return {
-            "donation_id": str(donation.id),
-            "reference": reference,
-            "status": donation.status,
-            "message": (
-                "A payment prompt has been sent to your phone. "
-                "Please approve the payment to complete your donation."
-            ),
-        }
+        return DonationService.donation_response(donation)
 
     # ------------------------------------------------------------------
     # Donations — webhook callback
@@ -210,7 +248,11 @@ class DonationService:
             except Donation.DoesNotExist:
                 logger.error("Hubtel callback for unknown reference: %s", reference)
                 raise NotFound("Donation not found.")
-            DonationService.check_and_update_status(str(donation.id))
+            claimed = str(callback_data.get("Status") or "").lower()
+            DonationService.check_and_update_status(
+                str(donation.id),
+                provider_reported_failure=claimed in ("failed", "failure", "cancelled", "unpaid"),
+            )
             donation.refresh_from_db()
             return donation
 
@@ -247,23 +289,41 @@ class DonationService:
         )
 
         if is_successful:
-            donation.status = Donation.Status.SUCCESS
-            # Atomically increment campaign total
-            Campaign.objects.filter(id=donation.campaign_id).update(
-                current_amount=models.F("current_amount") + donation.amount
-            )
-            logger.info(
-                "Donation SUCCESS: reference=%s amount=%s campaign=%s",
-                reference,
-                donation.amount,
-                donation.campaign.title,
-            )
+            DonationService._mark_success(donation)
         else:
             donation.status = Donation.Status.FAILED
+            donation.save(update_fields=["status"])
             logger.info("Donation FAILED: reference=%s", reference)
 
-        donation.save(update_fields=["status"])
         return donation
+
+    @staticmethod
+    def _mark_success(donation: Donation) -> None:
+        """Settle a donation as paid. Call with the row locked, inside a transaction.
+
+        The only path to SUCCESS, so the campaign total and the confirmation
+        email each happen exactly once however the payment was confirmed.
+        """
+        donation.status = Donation.Status.SUCCESS
+        donation.save(update_fields=["status"])
+        # Atomically increment campaign total
+        Campaign.objects.filter(id=donation.campaign_id).update(
+            current_amount=models.F("current_amount") + donation.amount
+        )
+        logger.info(
+            "Donation SUCCESS: reference=%s amount=%s campaign=%s",
+            donation.hubtel_reference, donation.amount, donation.campaign_id,
+        )
+
+        def _send_confirmation():
+            from .tasks import send_donation_confirmation_email
+
+            try:
+                send_donation_confirmation_email.delay(str(donation.id))
+            except Exception:
+                logger.warning("Failed to enqueue confirmation email for donation %s", donation.id)
+
+        transaction.on_commit(_send_confirmation)
 
     # ------------------------------------------------------------------
     # Donations — manual status check (fallback when callback fails)
@@ -271,7 +331,7 @@ class DonationService:
 
     @staticmethod
     @transaction.atomic
-    def check_and_update_status(donation_id: str) -> dict:
+    def check_and_update_status(donation_id: str, provider_reported_failure: bool = False) -> dict:
         """
         Check Hubtel for transaction status and update donation if needed.
         Used as fallback when webhook callback fails.
@@ -309,37 +369,80 @@ class DonationService:
                 "donation_id": str(donation.id),
             }
 
+        # "unpaid" is also what a prompt the donor has not approved yet looks
+        # like, so it only means failure once the prompt is over: Hubtel called
+        # back to say so, or the prompt has expired.
+        prompt_over = provider_reported_failure or (
+            timezone.now() - donation.created_at > DonationService.PROMPT_LIFETIME
+        )
         if hubtel_status == "paid":
-            donation.status = Donation.Status.SUCCESS
-            Campaign.objects.filter(id=donation.campaign_id).update(
-                current_amount=models.F("current_amount") + donation.amount
-            )
-            logger.info(
-                "Donation SUCCESS (status check): reference=%s amount=%s",
-                donation.hubtel_reference,
-                donation.amount,
-            )
-        elif hubtel_status in ("unpaid", "failed", "cancelled"):
+            DonationService._mark_success(donation)
+        elif hubtel_status in ("failed", "cancelled") or (hubtel_status == "unpaid" and prompt_over):
             donation.status = Donation.Status.FAILED
+            donation.save(update_fields=["status"])
             logger.info("Donation FAILED (status check): reference=%s", donation.hubtel_reference)
         # Else: still pending, leave as-is
-
-        donation.save(update_fields=["status"])
 
         return {
             "status": donation.status,
             "donation_id": str(donation.id),
         }
 
+    @staticmethod
+    def settle_open_donations() -> int:
+        """Ask Hubtel about donations whose callback never arrived."""
+        now = timezone.now()
+        open_ids = Donation.objects.filter(
+            status__in=(Donation.Status.PENDING, Donation.Status.PROCESSING),
+            created_at__lt=now - timedelta(minutes=5),
+            created_at__gt=now - timedelta(days=2),
+        ).order_by("created_at").values_list("id", flat=True)[:100]
+
+        settled = 0
+        for donation_id in list(open_ids):
+            try:
+                result = DonationService.check_and_update_status(str(donation_id))
+            except (NotFound, ValidationError) as exc:
+                logger.warning("Could not check donation %s: %s", donation_id, exc)
+                continue
+            if result["status"] in (Donation.Status.SUCCESS, Donation.Status.FAILED):
+                settled += 1
+        return settled
+
     # ------------------------------------------------------------------
     # Analytics
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _donation_trend(successful, now) -> dict:
+        """Totals for the last 6 months and the last 5 years, empty periods included."""
+        from django.db.models import Sum
+        from django.db.models.functions import TruncMonth
+
+        by_month = {
+            (row["month"].year, row["month"].month): row["total"]
+            for row in successful.annotate(month=TruncMonth("created_at"))
+            .values("month").annotate(total=Sum("amount")).order_by("month")
+        }
+        months = [divmod(now.year * 12 + now.month - 1 - back, 12) for back in range(5, -1, -1)]
+        return {
+            "monthly": [
+                {"period": f"{year}-{month + 1:02d}", "amount": by_month.get((year, month + 1), 0)}
+                for year, month in months
+            ],
+            "yearly": [
+                {
+                    "period": str(year),
+                    "amount": sum(total for (y, _), total in by_month.items() if y == year),
+                }
+                for year in range(now.year - 4, now.year + 1)
+            ],
+        }
+
+    @staticmethod
     def get_admin_stats() -> dict:
         """Aggregate stats for the admin analytics dashboard."""
         from django.db.models import Sum
-        from django.utils import timezone
 
         successful = Donation.objects.filter(status=Donation.Status.SUCCESS)
         all_donations = Donation.objects.all()
@@ -360,8 +463,15 @@ class DonationService:
             round(total_donations / total_attempts * 100, 1) if total_attempts else 0.0
         )
         recent = successful.select_related("campaign", "donor").order_by("-created_at")[:10]
+        # Members count once by account, guests once by phone number.
+        donor_count = (
+            successful.exclude(donor=None).values("donor").distinct().count()
+            + successful.filter(donor=None).values("phone_number").distinct().count()
+        )
 
         return {
+            "donor_count": donor_count,
+            "trend": DonationService._donation_trend(successful, timezone.localtime(now)),
             "total_raised": total_raised,
             "monthly_raised": monthly_raised,
             "total_donations": total_donations,

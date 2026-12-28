@@ -8,7 +8,7 @@ and assignment submission/grading.
 import logging
 
 from django.db import transaction
-from django.db.models import Avg, Count, Q, QuerySet
+from django.db.models import Count, Q, QuerySet, Sum
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
@@ -554,10 +554,14 @@ class ProgressService:
             else:
                 modules_completed += 1
 
-        avg_prog = qs.aggregate(avg=Avg("progress_percentage"))["avg"] or 0
+        # Averaged over every visible item: a plain Avg() would skip the items
+        # nobody started and show 100% after the first finished one.
+        total_items = visible_items.count()
+        progress_sum = qs.aggregate(total=Sum("progress_percentage"))["total"] or 0
+        avg_prog = progress_sum / total_items if total_items else 0
 
         return {
-            "total_items": visible_items.count(),
+            "total_items": total_items,
             "completed": qs.filter(status="completed").count(),
             "in_progress": qs.filter(status="in_progress").count(),
             "average_progress": avg_prog,
@@ -744,6 +748,17 @@ class ProgressService:
     # ------------------------------------------------------------------
 
     @staticmethod
+    def submissions_left(user, assignment) -> int:
+        """Work sent back for revision does not use up an attempt."""
+        used = (
+            AssignmentSubmission.objects
+            .filter(assignment=assignment, user=user)
+            .exclude(status=AssignmentSubmission.Status.RETURNED)
+            .count()
+        )
+        return max(assignment.max_submissions - used, 0)
+
+    @staticmethod
     @transaction.atomic
     def submit_assignment(user, assignment_id: str, data: dict) -> AssignmentSubmission:
         """Submit work for an assignment."""
@@ -768,10 +783,7 @@ class ProgressService:
             raise PermissionDenied("You must be a Nest member to submit assignments.")
 
         # Check submission limit
-        existing_count = AssignmentSubmission.objects.filter(
-            assignment=assignment, user=user
-        ).count()
-        if existing_count >= assignment.max_submissions:
+        if ProgressService.submissions_left(user, assignment) <= 0:
             raise ValidationError(
                 {"assignment": f"Maximum of {assignment.max_submissions} submissions allowed."}
             )
@@ -811,14 +823,18 @@ class ProgressService:
 
         submission.grade = grade
         submission.feedback = feedback
-        submission.status = AssignmentSubmission.Status.GRADED
+        returned = grade.strip().lower() == AssignmentSubmission.NEEDS_REVISION.lower()
+        submission.status = (
+            AssignmentSubmission.Status.RETURNED if returned
+            else AssignmentSubmission.Status.GRADED
+        )
         submission.graded_by = eagle
         submission.save(update_fields=["grade", "feedback", "status", "graded_by"])
 
         logger.info("Submission graded: %s", submission_id)
 
         # Award gamification points to the eaglet whose work was graded
-        if submission.user.role == "eaglet":
+        if submission.user.role == "eaglet" and not returned:
             from apps.points.services import PointService
             award_nest = submission.assignment.nest or (
                 submission.assignment.module.nest if submission.assignment.module else None

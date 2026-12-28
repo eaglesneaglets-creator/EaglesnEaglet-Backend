@@ -6,6 +6,7 @@ Awards points to authenticated donors after a successful donation.
 
 import logging
 
+from django.db import transaction
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 
@@ -17,7 +18,8 @@ logger = logging.getLogger(__name__)
 @receiver(post_save, sender=Donation)
 def award_points_on_donation(sender, instance: Donation, created: bool, **kwargs):
     """
-    Award 10 points to authenticated donors when their donation succeeds.
+    Award points to authenticated donors when their donation succeeds.
+    The amount comes from the "donation" PointConfiguration (default 10).
 
     Only fires when:
     - The donation is saved with status SUCCESS (not on creation, which is PENDING)
@@ -43,16 +45,18 @@ def award_points_on_donation(sender, instance: Donation, created: bool, **kwargs
         return
 
     try:
-        from apps.points.services import PointsService
+        from apps.points.services import PointService
 
-        PointsService.award_points(
-            user=instance.donor,
-            points=10,
-            activity_type="donation",
-            reference_id=str(instance.id),
-        )
+        # Own savepoint: a points failure must not break the donation's transaction.
+        with transaction.atomic():
+            PointService.award_points(
+                user=instance.donor,
+                activity_type="donation",
+                source_id=instance.id,
+                description=f"Donation to {instance.campaign.title}"[:250],
+            )
         logger.info(
-            "Awarded 10 points to user %s for donation %s",
+            "Awarded donation points to user %s for donation %s",
             instance.donor_id,
             instance.id,
         )

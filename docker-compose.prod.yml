@@ -40,4 +40,4 @@ services:
     volumes: []
     environment:
       - DJANGO_SETTINGS_MODULE=eaglesneagletsbackend.settings.production
-    command: celery -A eaglesneagletsbackend beat --loglevel=info --scheduler django_celery_beat.schedulers:DatabaseScheduler
+    command: celery -A eaglesneagletsbackend beat --loglevel=info --schedule /tmp/celerybeat-schedule

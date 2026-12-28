@@ -32,6 +32,7 @@ from ..models_admin import (
     _generate_invite_token,
     hash_invite_token,
 )
+from .sessions import revoke_all_refresh_tokens
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
@@ -445,12 +446,17 @@ def _grant_admin(*, target, actor, source, reason: str) -> None:
 
 
 def _revoke_admin(*, target, actor, action, source, reason: str) -> User:
-    """Drop privileges and write audit. Keeps mentor identity intact."""
+    """Drop every admin privilege and write audit. Keeps mentor identity intact.
+
+    ``is_staff`` and ``role='admin'`` each grant admin access on their own, so
+    leaving either in place would make the revocation meaningless. An account
+    that was only ever an admin becomes an ordinary, unapproved mentee.
+    """
     target.is_platform_staff = False
-    # Preserve is_staff so they can still access any per-app Django admin
-    # surfaces tied to their content authorship. Pure-admin (role='admin')
-    # users keep their role; mentor stacks lose only the platform flag.
-    target.save(update_fields=["is_platform_staff", "updated_at"])
+    target.is_staff = False
+    if target.role == User.Role.ADMIN:
+        target.role = User.Role.EAGLET
+    target.save(update_fields=["is_platform_staff", "is_staff", "role", "updated_at"])
 
     AdminRoleAudit.objects.create(
         actor=actor,
@@ -460,31 +466,11 @@ def _revoke_admin(*, target, actor, action, source, reason: str) -> User:
         reason=reason or "",
     )
 
-    _blacklist_all_refresh_tokens(target)
+    revoke_all_refresh_tokens(target)
 
     cache.delete(first_admin_session_key(target.id))
     _notify_demoted(target=target, actor=actor)
     return target
-
-
-def _blacklist_all_refresh_tokens(user) -> None:
-    """
-    Revoke every outstanding refresh token for ``user`` so a demoted admin
-    cannot renew any session on any device. Access tokens remain valid until
-    their short (15-min) lifetime expires — simplejwt does not blacklist
-    stateless access tokens. Runs inside the caller's atomic block; failures
-    are swallowed so token bookkeeping never blocks the privilege change.
-    """
-    try:
-        from rest_framework_simplejwt.token_blacklist.models import (
-            BlacklistedToken,
-            OutstandingToken,
-        )
-    except ImportError:  # pragma: no cover - blacklist app always installed
-        return
-
-    for token in OutstandingToken.objects.filter(user=user):
-        BlacklistedToken.objects.get_or_create(token=token)
 
 
 # ─── Notifications ───────────────────────────────────────────────────────────
@@ -517,7 +503,7 @@ def _send_themed_email(
     try:
         from django.core.mail import send_mail
         from django.template.loader import render_to_string
-        from django.utils.html import strip_tags
+        from core.email_text import html_to_text
 
         ctx = {
             "support_email": _support_email(),
@@ -525,7 +511,7 @@ def _send_themed_email(
             **context,
         }
         html_message = render_to_string(template, ctx)
-        text_message = strip_tags(html_message)
+        text_message = html_to_text(html_message)
 
         send_mail(
             subject=subject,

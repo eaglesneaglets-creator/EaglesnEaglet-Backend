@@ -14,6 +14,7 @@ from apps.nests.models_program import (
     ProgramObjectiveRule,
     ProgramEnrollment,
 )
+from core.testing import approve_member
 
 User = get_user_model()
 
@@ -24,10 +25,10 @@ User = get_user_model()
 
 @pytest.fixture
 def eagle(db):
-    return User.objects.create_user(
+    return approve_member(User.objects.create_user(
         email="eagle.disc@test.com", password="pass",
         role=User.Role.EAGLE, first_name="Eagle", last_name="Disc",
-    )
+    ))
 
 
 @pytest.fixture
@@ -40,10 +41,10 @@ def eagle2(db):
 
 @pytest.fixture
 def eaglet(db):
-    return User.objects.create_user(
+    return approve_member(User.objects.create_user(
         email="eaglet.disc@test.com", password="pass",
         role=User.Role.EAGLET, first_name="Eaglet", last_name="Disc",
-    )
+    ))
 
 
 @pytest.fixture

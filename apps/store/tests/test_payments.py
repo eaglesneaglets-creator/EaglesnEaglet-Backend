@@ -108,12 +108,13 @@ def test_mark_order_paid_idempotent_second_call_no_update(pending_order, django_
     # First call — writes to DB (SELECT FOR UPDATE + UPDATE)
     StoreService.mark_order_paid(pending_order.paystack_reference, "txn_first")
 
-    # Second call — must NOT issue an UPDATE.
-    # Expects exactly 3 queries: SAVEPOINT + SELECT FOR UPDATE + RELEASE SAVEPOINT.
+    # Same transaction again (webhook retry) — must NOT issue an UPDATE.
+    # Expects exactly 5 queries: SAVEPOINT + two reference lookups +
+    # SELECT FOR UPDATE + RELEASE SAVEPOINT.
     # (Django uses SAVEPOINTs when atomic() is nested inside the test's outer transaction.)
     # The early-return guard skips the UPDATE entirely.
-    with django_assert_num_queries(3):
-        order2 = StoreService.mark_order_paid(pending_order.paystack_reference, "txn_second")
+    with django_assert_num_queries(5):
+        order2 = StoreService.mark_order_paid(pending_order.paystack_reference, "txn_first")
 
     assert order2.status == Order.Status.PAID
 

@@ -21,7 +21,8 @@ from core.throttling import LoginRateThrottle
 logger = logging.getLogger(__name__)
 
 from .auth import _set_auth_cookies
-from ..models import User, MentorKYC, EagletProfile, UserProfile
+from ..services.sessions import revoke_all_refresh_tokens
+from ..models import User, MentorKYC, MenteeKYC, EagletProfile, UserProfile
 from ..serializers import (
     UserSerializer,
 )
@@ -131,13 +132,11 @@ class GoogleOAuthCallbackView(APIView):
             }, status=status.HTTP_400_BAD_REQUEST)
 
         # Verify OAuth state parameter (CSRF + replay protection)
-        role = 'eaglet'  # Default fallback
+        role = ''
         if state_encoded:
             try:
                 state_data = json.loads(base64.urlsafe_b64decode(state_encoded))
                 nonce = state_data.get('nonce', '')
-                role = state_data.get('role', 'eaglet')
-
                 # Validate nonce exists in cache
                 cache_key = f'oauth_state:{nonce}'
                 cached_state = cache.get(cache_key)
@@ -151,6 +150,9 @@ class GoogleOAuthCallbackView(APIView):
                             'message': 'OAuth session expired or invalid. Please try again.'
                         }
                     }, status=status.HTTP_400_BAD_REQUEST)
+
+                # Trust the role we stored, not the copy that came back through the browser.
+                role = cached_state.get('role', '')
 
                 # Delete nonce to prevent replay attacks
                 cache.delete(cache_key)
@@ -176,9 +178,8 @@ class GoogleOAuthCallbackView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Validate role
-        if role not in ['eagle', 'eaglet']:
-            role = 'eaglet'
+        # An empty role means the login page was used: existing accounts sign in,
+        # but no account is created (see AccountNotFound below).
 
         client_id = getattr(settings, 'GOOGLE_OAUTH2_CLIENT_ID', '')
         client_secret = getattr(settings, 'GOOGLE_OAUTH2_CLIENT_SECRET', '')
@@ -282,6 +283,17 @@ class GoogleOAuthCallbackView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
+        # Everything below treats Google as proof of email ownership.
+        if user_info.get('verified_email') is False:
+            return Response({
+                'success': False,
+                'error': {
+                    'code': 400,
+                    'type': 'EmailNotVerified',
+                    'message': 'Please verify your email address with Google first.'
+                }
+            }, status=status.HTTP_400_BAD_REQUEST)
+
         # Check if user exists
         try:
             user = User.objects.get(email=email)
@@ -295,8 +307,13 @@ class GoogleOAuthCallbackView(APIView):
                 update_fields = ['google_id']
                 user.google_id = google_id
                 if not user.is_email_verified:
+                    # Nobody proved they own this address before now, so whoever set
+                    # the password may not be its owner. Drop that password and any
+                    # sessions; the real owner can set one via "Forgot password".
+                    user.set_unusable_password()
                     user.is_email_verified = True
-                    update_fields.append('is_email_verified')
+                    update_fields += ['is_email_verified', 'password']
+                    revoke_all_refresh_tokens(user)
                 if picture and not user.profile_picture_url:
                     user.profile_picture_url = picture
                     update_fields.append('profile_picture_url')
@@ -336,6 +353,8 @@ class GoogleOAuthCallbackView(APIView):
             if role == 'eagle':
                 MentorKYC.objects.create(user=user)
             else:
+                # Mentees need approval too (same rows as the email sign-up flow).
+                MenteeKYC.objects.create(user=user)
                 EagletProfile.objects.create(user=user)
 
             # Create UserProfile (parity with traditional register flow).

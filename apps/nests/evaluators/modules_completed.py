@@ -26,23 +26,22 @@ class ModulesCompletedEvaluator(BaseEvaluator):
             completed_progress.values_list("content_item_id", flat=True)
         )
 
-        items_by_module: dict = {}
-        for item in ContentItem.objects.filter(
+        completed_items: dict = {}
+        for module_id, item_id in ContentItem.objects.filter(
             id__in=completed_item_ids,
-        ).values("id", "module_id"):
-            items_by_module.setdefault(item["module_id"], set()).add(item["id"])
+        ).values_list("module_id", "id"):
+            completed_items.setdefault(module_id, set()).add(item_id)
 
-        modules_qs = ContentItem.objects.order_by().values("module_id").distinct()
-        if scoped_module_ids:
-            modules_qs = modules_qs.filter(module_id__in=scoped_module_ids)
+        # Only modules with a finished item can be complete, so two queries
+        # cover them all however many modules exist.
+        all_items: dict = {}
+        for module_id, item_id in ContentItem.objects.filter(
+            module_id__in=completed_items,
+        ).values_list("module_id", "id"):
+            all_items.setdefault(module_id, set()).add(item_id)
 
-        completed_modules = 0
-        for module_row in modules_qs:
-            module_id = module_row["module_id"]
-            all_item_ids = set(
-                ContentItem.objects.filter(module_id=module_id).values_list("id", flat=True)
-            )
-            if all_item_ids and all_item_ids.issubset(items_by_module.get(module_id, set())):
-                completed_modules += 1
+        completed_modules = sum(
+            items <= completed_items[module_id] for module_id, items in all_items.items()
+        )
 
         return self._result(completed_modules, target)

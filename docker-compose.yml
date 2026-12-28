@@ -102,7 +102,7 @@ services:
       context: .
       target: development
     restart: unless-stopped
-    command: celery -A eaglesneagletsbackend beat --loglevel=info --scheduler django_celery_beat.schedulers:DatabaseScheduler
+    command: celery -A eaglesneagletsbackend beat --loglevel=info --schedule /tmp/celerybeat-schedule
     volumes:
       - .:/app
     env_file:

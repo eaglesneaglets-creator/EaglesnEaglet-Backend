@@ -141,3 +141,43 @@ async def test_normal_conversation_is_unaffected():
 
     assert await _count(conv) == 5
     await comm.disconnect()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.asyncio
+async def test_recipient_elsewhere_on_the_site_is_told_about_a_message():
+    """Only their notification socket is open, not the conversation."""
+    from channels.layers import get_channel_layer
+
+    conv, sender = await _make_conversation()
+    recipient_id = await sync_to_async(
+        lambda: conv.participants.exclude(pk=sender.pk).get().pk
+    )()
+    layer = get_channel_layer()
+    channel = await layer.new_channel()
+    await layer.group_add(f"notifications_{recipient_id}", channel)
+    comm = WebsocketCommunicator(
+        APP, f"/ws/chat/{conv.id}/?token={AccessToken.for_user(sender)}"
+    )
+    await comm.connect()
+
+    await comm.send_json_to({"type": "chat.message", "content": "hi"})
+    await comm.receive_json_from(timeout=2)
+    event = await layer.receive(channel)
+
+    assert event["data"] == {"event": "chat.unread", "conversation": str(conv.id)}
+    await comm.disconnect()
+
+
+@pytest.mark.django_db
+def test_own_messages_are_not_unread():
+    from apps.chat.services import ChatService
+
+    a = User.objects.create_user(email="own-a@test.local", password="x", role="eagle")
+    b = User.objects.create_user(email="own-b@test.local", password="x", role="eagle")
+    conv = Conversation.objects.create(conversation_type="direct")
+    conv.participants.add(a, b)
+    ChatService.create_message(conv, a, "hi")
+
+    assert ChatService.get_unread_count(conv, a) == 0
+    assert ChatService.get_unread_count(conv, b) == 1
