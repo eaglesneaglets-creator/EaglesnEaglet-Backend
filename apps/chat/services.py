@@ -9,6 +9,7 @@ import logging
 import uuid
 
 from django.db import transaction
+from django.db.models import Q
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from .models import Conversation, Message, MessageRead
@@ -44,26 +45,32 @@ class ChatService:
     @staticmethod
     @transaction.atomic
     def get_or_create_nest_conversation(nest) -> Conversation:
-        """Return the Nest group conversation or create it."""
-        try:
-            return nest.conversation
-        except Conversation.DoesNotExist:
-            pass
+        """Return the Nest group conversation, creating it if needed.
 
-        conv = Conversation.objects.create(
-            conversation_type="nest_group",
+        Participants are re-synced on every call, so people who join or leave
+        after the chat was created gain or lose access.
+        """
+        conv, created = Conversation.objects.get_or_create(
             nest=nest,
+            defaults={"conversation_type": "nest_group"},
         )
-        # Add all active nest members as participants
+        ChatService.sync_nest_participants(conv)
+        if created:
+            logger.info("Nest group conversation created for Nest: %s", nest.name)
+        return conv
+
+    @staticmethod
+    def sync_nest_participants(conversation: Conversation) -> None:
+        """Match participants to the nest's mentor plus its active members."""
         from apps.nests.models import NestMembership
-        members = (
+
+        members = set(
             NestMembership.objects
-            .filter(nest=nest, status="active")
+            .filter(nest_id=conversation.nest_id, status="active")
             .values_list("user_id", flat=True)
         )
-        conv.participants.set(members)
-        logger.info("Nest group conversation created for Nest: %s", nest.name)
-        return conv
+        members.add(conversation.nest.eagle_id)
+        conversation.participants.set(members)
 
     @staticmethod
     def get_user_conversations(user):
@@ -107,8 +114,8 @@ class ChatService:
         limit: int = 50,
     ):
         """
-        Return messages in chronological order (oldest first).
-        before_id: cursor for pagination — return messages before this message.
+        Return the newest ``limit`` messages, ordered oldest first for display.
+        before_id: cursor for pagination — return the newest messages before this one.
         """
         if not conversation.participants.filter(id=user.id).exists():
             raise PermissionDenied("You are not a participant in this conversation.")
@@ -117,12 +124,16 @@ class ChatService:
 
         if before_id:
             try:
-                anchor = Message.objects.get(id=before_id)
-                qs = qs.filter(created_at__lt=anchor.created_at)
+                anchor = Message.objects.get(id=before_id, conversation=conversation)
+                qs = qs.filter(
+                    Q(created_at__lt=anchor.created_at)
+                    | Q(created_at=anchor.created_at, id__lt=anchor.id)
+                )
             except Message.DoesNotExist:
                 pass
 
-        return qs.select_related("sender").order_by("created_at")[:limit]
+        newest_first = qs.select_related("sender").order_by("-created_at", "-id")[:limit]
+        return list(reversed(newest_first))
 
     @staticmethod
     @transaction.atomic
@@ -152,14 +163,14 @@ class ChatService:
 
     @staticmethod
     def get_unread_count(conversation: Conversation, user) -> int:
-        """Count messages in conversation not yet read by user."""
+        """Count other people's messages the user has not read yet."""
         read_ids = MessageRead.objects.filter(
             user=user,
             message__conversation=conversation,
         ).values_list("message_id", flat=True)
         return Message.objects.filter(
             conversation=conversation,
-        ).exclude(id__in=read_ids).count()
+        ).exclude(id__in=read_ids).exclude(sender=user).count()
 
     @staticmethod
     def get_chattable_contacts(user):

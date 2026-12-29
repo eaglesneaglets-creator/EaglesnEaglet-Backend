@@ -162,6 +162,7 @@ class InitiateDonationSerializer(serializers.Serializer):
         required=False,
         allow_null=True,
     )
+    idempotency_key = serializers.UUIDField(required=False, allow_null=True)
     message = serializers.CharField(
         max_length=500, required=False, default="", allow_blank=True
     )
@@ -200,6 +201,16 @@ class DonationSerializer(serializers.ModelSerializer):
             "hubtel_reference",
             "created_at",
         ]
+
+
+class AdminDonationFilterSerializer(serializers.Serializer):
+    """Query parameters accepted by the admin donation list."""
+
+    days = serializers.IntegerField(required=False, min_value=1, max_value=3650)
+    min_amount = serializers.DecimalField(
+        required=False, min_value=0, max_digits=10, decimal_places=2
+    )
+    status = serializers.ChoiceField(required=False, choices=Donation.Status.choices)
 
 
 class DonationHistorySerializer(serializers.ModelSerializer):

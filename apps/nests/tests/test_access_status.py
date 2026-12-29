@@ -134,9 +134,10 @@ class TestAccessStatusPayload:
     ):
         """access_status_for query budget:
         2 enrollment lookups (active + pending) + 3 from compute_level
-        (qualifying enrollments, level configs, points sum) = 5.
+        (qualifying enrollments, level configs, points sum)
+        + 1 for a pending exit request = 6.
         """
         e = EnrollmentService.apply(mentee=eaglet, nest=nest)
         EnrollmentService.approve(enrollment_id=e.id, reviewer=eagle)
-        with django_assert_num_queries(5):
+        with django_assert_num_queries(6):
             EnrollmentService.access_status_for(eaglet)

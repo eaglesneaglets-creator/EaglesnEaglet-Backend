@@ -183,6 +183,21 @@ class NestDetailSerializer(serializers.ModelSerializer):
         return DiscoveryProgramSerializer(active).data
 
 
+class NestPreviewSerializer(NestDetailSerializer):
+    """Nest details for signed-in users who are not part of the nest.
+
+    Leaves out the meeting link and the mentor's email address.
+    """
+
+    class Meta(NestDetailSerializer.Meta):
+        fields = [f for f in NestDetailSerializer.Meta.fields if f != "meeting_link"]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["eagle_details"].pop("email", None)
+        return data
+
+
 class NestCreateSerializer(serializers.ModelSerializer):
     """Serializer for creating / updating a Nest."""
 
@@ -467,6 +482,9 @@ class ProgramWriteSerializer(serializers.ModelSerializer):
     class Meta:
         model = Program
         fields = ["nest", "name", "description", "status"]
+        # The one-active-program rule is enforced by the view, which explains it
+        # properly; DRF would otherwise answer with a generic "unique set" error.
+        validators = []
 
     def validate_status(self, value):
         instance = getattr(self, "instance", None)
@@ -487,6 +505,13 @@ class ProgramEnrollmentSerializer(serializers.ModelSerializer):
     program_name = serializers.CharField(source="program.name", read_only=True)
     nest_id = serializers.CharField(source="program.nest_id", read_only=True)
     nest_name = serializers.CharField(source="program.nest.name", read_only=True)
+
+    def to_representation(self, instance):
+        """Add live progress, which only an active enrollment has."""
+        data = super().to_representation(instance)
+        if instance.status == ProgramEnrollment.Status.ACTIVE:
+            data.update(instance.progress_summary())
+        return data
 
     class Meta:
         model = ProgramEnrollment

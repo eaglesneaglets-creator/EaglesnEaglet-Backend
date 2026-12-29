@@ -24,6 +24,8 @@ from .serializers import (
     ContentItemCreateSerializer,
     AssignmentSerializer,
     AssignmentCreateSerializer,
+    AssignmentDetailSerializer,
+    AssignmentUpdateSerializer,
     ContentProgressSerializer,
     ProgressUpdateSerializer,
     ProgressSummarySerializer,
@@ -385,7 +387,10 @@ class AssignmentViewSet(ViewSet):
                 {"success": False, "error": {"message": "Assignment not found."}},
                 status=status.HTTP_404_NOT_FOUND,
             )
-        return Response({"success": True, "data": AssignmentSerializer(assignment, context={"request": request}).data})
+        return Response({
+            "success": True,
+            "data": AssignmentDetailSerializer(assignment, context={"request": request}).data,
+        })
 
     def partial_update(self, request, pk=None):
         """Update an assignment — only the owning mentor or an admin may patch."""
@@ -402,10 +407,12 @@ class AssignmentViewSet(ViewSet):
                 {"success": False, "error": {"message": "You do not have permission to edit this assignment."}},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        serializer = AssignmentSerializer(assignment, data=request.data, partial=True)
+        serializer = AssignmentUpdateSerializer(assignment, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        return Response({"success": True, "data": serializer.data})
+        return Response(
+            {"success": True, "data": AssignmentSerializer(assignment, context={"request": request}).data}
+        )
 
     def create(self, request):
         """Create a standalone assignment (Eagle only). Requires nest_id."""
@@ -551,8 +558,10 @@ class ModuleQuizViewSet(ViewSet):
         module = self._get_module(module_pk)
         if request.user.role not in ("eagle", "admin"):
             raise PermissionDenied("Only Eagles can create quizzes.")
-        if module.nest and module.nest.eagle_id != request.user.id and request.user.role != "admin":
-            raise PermissionDenied("Only the Nest owner can manage this quiz.")
+        # Shared modules have no nest, so the person who created the module owns its quiz.
+        owner_id = module.nest.eagle_id if module.nest else module.created_by_id
+        if owner_id != request.user.id and not request.user.is_admin:
+            raise PermissionDenied("Only the module's owner can manage this quiz.")
 
         serializer = ModuleQuizCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)

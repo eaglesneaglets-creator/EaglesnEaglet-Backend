@@ -14,11 +14,12 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ViewSet
 
 from core.pagination import StandardResultsSetPagination
-from core.permissions import IsEagleOrAdmin, IsNestMember, IsNestOwnerFromURL, IsSuperAdmin
+from core.permissions import IsApprovedMember, IsEagleOrAdmin, IsNestMember, IsNestOwnerFromURL, IsSuperAdmin
 
 from .serializers import (
     NestListSerializer,
     NestDetailSerializer,
+    NestPreviewSerializer,
     NestCreateSerializer,
     MembershipSerializer,
     MentorshipRequestSerializer,
@@ -48,6 +49,13 @@ def _annotate_nest_counts(queryset):
     )
 
 
+def _is_nest_insider(user, nest) -> bool:
+    """Admins, the nest's mentor, and its active members."""
+    if user.is_admin or nest.eagle_id == user.id:
+        return True
+    return nest.memberships.filter(user=user, status="active").exists()
+
+
 class NestViewSet(ViewSet):
     """
     Nest CRUD operations.
@@ -65,6 +73,12 @@ class NestViewSet(ViewSet):
 
     permission_classes = [IsAuthenticated]
     pagination_class = StandardResultsSetPagination
+
+    def get_permissions(self):
+        permissions = super().get_permissions()
+        if self.action in ("create", "partial_update"):
+            permissions.append(IsApprovedMember())
+        return permissions
 
     def list(self, request):
         """List public nests; Eagles see their own too."""
@@ -112,9 +126,18 @@ class NestViewSet(ViewSet):
                 {"success": False, "error": {"message": "Nest not found."}},
                 status=status.HTTP_404_NOT_FOUND,
             )
-        return Response(
-            {"success": True, "data": NestDetailSerializer(nest).data}
-        )
+
+        is_insider = _is_nest_insider(request.user, nest)
+        if not nest.is_active and not is_insider:
+            return Response(
+                {"success": False, "error": {"message": "Nest not found."}},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        # Prospective mentees need the public profile to decide whether to apply
+        # (for invite-only nests, the shared link is the invitation). The meeting
+        # link and the mentor's email are for the nest's own people only.
+        serializer_class = NestDetailSerializer if is_insider else NestPreviewSerializer
+        return Response({"success": True, "data": serializer_class(nest).data})
 
     def partial_update(self, request, pk=None):
         """Update a Nest (owner only)."""
@@ -501,6 +524,12 @@ class ProgramViewSet(ModelViewSet):
     )
     permission_classes = [IsProgramAdmin]
 
+    def get_permissions(self):
+        permissions = super().get_permissions()
+        if self.action in {"create", "update", "partial_update"}:
+            permissions.append(IsApprovedMember())
+        return permissions
+
     def get_serializer_class(self):
         if self.action in {"create", "update", "partial_update"}:
             return ProgramWriteSerializer
@@ -632,7 +661,7 @@ def _enrollment_error_response(exc: EnrollmentError):
 class NestEnrollmentView(APIView):
     """POST /api/v1/nests/{nest_pk}/enroll/ — mentee applies to nest's active program."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsApprovedMember]
 
     def post(self, request, nest_pk=None):
         from .models import Nest
@@ -873,6 +902,9 @@ class ProgramExitRequestViewSet(ViewSet):
         )
         if not request.user.is_staff:
             qs = qs.filter(enrollment__program__nest__eagle=request.user)
+        nest_id = request.query_params.get("nest")
+        if nest_id:
+            qs = qs.filter(enrollment__program__nest_id=nest_id)
         status_q = request.query_params.get("status")
         if status_q:
             qs = qs.filter(status=status_q)

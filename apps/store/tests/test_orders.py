@@ -23,11 +23,11 @@ def admin(db):
 
 @pytest.fixture
 def user(db):
-    return User.objects.create_user(
+    return approve_member(User.objects.create_user(
         email="buyer@test.com", password="pass123",
         first_name="Buyer", last_name="User",
         role="eaglet", is_email_verified=True,
-    )
+    ))
 
 
 @pytest.fixture
@@ -112,6 +112,7 @@ import uuid as _uuid
 from decimal import Decimal as _Decimal
 from unittest.mock import patch as _patch
 from apps.store.models import Order as _Order
+from core.testing import approve_member
 
 
 @pytest.fixture

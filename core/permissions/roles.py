@@ -65,6 +65,20 @@ class IsEagleOrAdmin(BasePermission):
         return hasattr(request.user, "role") and request.user.role == "eagle"
 
 
+class IsApprovedMember(BasePermission):
+    """Allow only users whose profile an admin has approved (admins pass).
+
+    The frontend's AuthGuard hides pages from unapproved users, but that is
+    only a convenience: this is the check that actually enforces vetting.
+    """
+
+    message = "Your profile must be approved before you can do this."
+
+    def has_permission(self, request, view):
+        u = request.user
+        return bool(u and u.is_authenticated and u.is_approved_member)
+
+
 class IsNestOwner(BasePermission):
     """
     Allow access only to the Eagle who owns the Nest.

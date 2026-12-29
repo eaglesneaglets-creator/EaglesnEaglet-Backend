@@ -93,7 +93,8 @@ def award_points_on_assignment_submission(sender, instance, created, **kwargs):
     PointService.award_points(
         user=instance.user,
         activity_type="assignment_submit",
-        source_id=instance.id,
+        # Per assignment, not per submission: handing in again earns nothing more.
+        source_id=assignment.id,
         nest=nest,
         description=f"Assignment submitted: {assignment.title}",
         override_points=assignment.points_value or None,

@@ -98,13 +98,13 @@ def _send_themed_email(*, subject, template, context, recipients):
     try:
         from django.core.mail import send_mail
         from django.template.loader import render_to_string
-        from django.utils.html import strip_tags
+        from core.email_text import html_to_text
 
         html_message = render_to_string(template, {
             "frontend_url": _frontend_url(),
             **context,
         })
-        text_message = strip_tags(html_message)
+        text_message = html_to_text(html_message)
         send_mail(
             subject=subject,
             message=text_message,

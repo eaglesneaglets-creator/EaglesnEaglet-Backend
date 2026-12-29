@@ -41,3 +41,14 @@ def process_successful_payment(self, reference: str, transaction_id: str, amount
             transaction_id,
         )
         raise self.retry(exc=exc)
+
+
+@shared_task
+def expire_unpaid_orders():
+    """Release stock held by orders nobody paid for (scheduled by Celery beat)."""
+    from .services import StoreService
+
+    expired = StoreService.expire_unpaid_orders()
+    if expired:
+        logger.info("Expired %d unpaid order(s)", expired)
+    return expired

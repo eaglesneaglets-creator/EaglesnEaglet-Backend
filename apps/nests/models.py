@@ -8,7 +8,7 @@ mentorship requests, posts, resources, and events.
 import uuid
 
 from django.conf import settings
-from django.db import models
+from django.db import models, transaction
 from django.utils.text import slugify
 
 from core.mixins import TimestampMixin, SoftDeleteMixin
@@ -86,6 +86,16 @@ class Nest(SoftDeleteMixin, TimestampMixin, models.Model):
                 counter += 1
             self.slug = slug
         super().save(*args, **kwargs)
+
+    def soft_delete(self):
+        """Close the nest and free its mentees, who may hold only one enrollment."""
+        from .models_program import ProgramEnrollment
+
+        with transaction.atomic():
+            super().soft_delete()
+            ProgramEnrollment.close_open(
+                ProgramEnrollment.objects.filter(program__nest_id=self.pk), "This nest was closed."
+            )
 
     @property
     def member_count(self) -> int:

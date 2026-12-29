@@ -34,29 +34,7 @@ app.conf.update(
     task_acks_late=True,           # Acknowledge task only after completion (safer on crash)
 )
 
-# =============================================================================
-# CELERY BEAT SCHEDULE (Periodic Tasks)
-# =============================================================================
-# Tasks that run on a schedule (like cron jobs)
-app.conf.beat_schedule = {
-    # Example: Clean up expired sessions every day at midnight
-    # 'cleanup-expired-sessions': {
-    #     'task': 'apps.users.tasks.cleanup_expired_sessions',
-    #     'schedule': crontab(hour=0, minute=0),
-    # },
-
-    # Example: Send daily digest emails every morning at 8 AM
-    # 'send-daily-digest': {
-    #     'task': 'apps.notifications.tasks.send_daily_digest',
-    #     'schedule': crontab(hour=8, minute=0),
-    # },
-
-    # Example: Calculate weekly points every Sunday at midnight
-    # 'calculate-weekly-points': {
-    #     'task': 'apps.points.tasks.calculate_weekly_points',
-    #     'schedule': crontab(hour=0, minute=0, day_of_week=0),
-    # },
-}
+# Periodic tasks are defined in settings: CELERY_BEAT_SCHEDULE.
 
 
 @app.task(bind=True, ignore_result=True)

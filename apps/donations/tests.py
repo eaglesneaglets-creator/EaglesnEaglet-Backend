@@ -16,6 +16,7 @@ from rest_framework.test import APIClient
 from apps.donations.hubtel import HubtelClient, HubtelSMSClient
 from apps.donations.models import Campaign, Donation
 from apps.donations.services import OtpService
+from core.testing import approve_member
 
 User = get_user_model()
 
@@ -45,14 +46,14 @@ def eagle_user(db):
     SECURITY NOTE: Password is a clearly labeled test placeholder,
     NOT a real credential.
     """
-    return User.objects.create_user(
+    return approve_member(User.objects.create_user(
         email="eagle@test.com",
         password="TestPassword123!",  # Placeholder - not a real credential
         role="eagle",
         first_name="Eagle",
         last_name="Mentor",
         is_email_verified=True,
-    )
+    ))
 
 
 @pytest.fixture

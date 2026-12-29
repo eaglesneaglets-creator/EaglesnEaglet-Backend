@@ -99,6 +99,9 @@ class Donation(TimestampMixin, models.Model):
     donor_name = models.CharField(max_length=100)
     channel = models.CharField(max_length=20, blank=True, default='')  # auto-detected by Hubtel v2
     hubtel_reference = models.CharField(max_length=100, unique=True, db_index=True)
+    # Sent by the client once per donation attempt, so a repeated request returns
+    # the original donation instead of prompting the donor twice.
+    idempotency_key = models.UUIDField(unique=True, null=True, blank=True, editable=False)
     hubtel_session_id = models.CharField(max_length=100, blank=True, default="")
     hubtel_order_id = models.CharField(max_length=100, blank=True, default="")
     status = models.CharField(

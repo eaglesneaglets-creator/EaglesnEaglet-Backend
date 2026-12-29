@@ -31,7 +31,7 @@ def _send_themed(*, subject: str, template: str, context: dict, recipient: str) 
     from django.conf import settings
     from django.core.mail import send_mail
     from django.template.loader import render_to_string
-    from django.utils.html import strip_tags
+    from core.email_text import html_to_text
 
     ctx = {
         "support_email": _support_email(),
@@ -39,7 +39,7 @@ def _send_themed(*, subject: str, template: str, context: dict, recipient: str) 
         **context,
     }
     html_message = render_to_string(template, ctx)
-    text_message = strip_tags(html_message)
+    text_message = html_to_text(html_message)
     send_mail(
         subject=subject,
         message=text_message,
@@ -124,3 +124,11 @@ def send_campaign_milestone_alert(self, campaign_id: str, milestone_pct: int):
     except Exception as exc:
         logger.exception("Failed to send milestone alert for campaign %s: %s", campaign_id, exc)
         raise self.retry(exc=exc)
+
+
+@shared_task
+def settle_open_donations():
+    """Settle donations whose callback never arrived (scheduled by Celery beat)."""
+    from .services import DonationService
+
+    return DonationService.settle_open_donations()

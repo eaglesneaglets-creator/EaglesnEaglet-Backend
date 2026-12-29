@@ -105,3 +105,19 @@ class TestCheckModuleCompletion:
             ProgressService.check_module_completion(eaglet_user, module)
         # award_points is called both times — idempotency enforced by PointService.source_id
         assert mock_award.call_count == 2
+
+
+class TestProgressSummary:
+    def test_overall_progress_counts_items_nobody_started(
+        self, eaglet_user, content_item_factory, content_module_factory, nest, eagle_user, nest_membership
+    ):
+        module = content_module_factory(nest=nest, created_by=eagle_user)
+        module.is_published = True
+        module.save()
+        done = content_item_factory(module=module, content_type="document")
+        content_item_factory(module=module, content_type="document")
+        ProgressService.update_progress(eaglet_user, str(done.id), 100.0)
+
+        summary = ProgressService.get_user_progress_summary(eaglet_user)
+
+        assert summary["overall_progress"] == 50.0

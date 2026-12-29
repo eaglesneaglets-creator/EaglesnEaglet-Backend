@@ -67,10 +67,16 @@ class ConversationViewSet(ViewSet):
             )
 
         before_id = request.query_params.get("before")
+        try:
+            before_id = uuid.UUID(before_id) if before_id else None
+        except ValueError:
+            return Response(
+                {"success": False, "error": {"message": "Invalid 'before' cursor."}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         # Let PermissionDenied bubble up — DRF translates it to 403.
         messages = ChatService.get_messages(
-            conversation, request.user,
-            before_id=uuid.UUID(before_id) if before_id else None,
+            conversation, request.user, before_id=before_id,
         )
         serializer = MessageSerializer(messages, many=True)
         return Response({"success": True, "data": serializer.data})

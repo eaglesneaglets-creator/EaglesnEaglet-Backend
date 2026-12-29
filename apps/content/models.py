@@ -272,6 +272,9 @@ class AssignmentSubmission(TimestampMixin, models.Model):
         GRADED = "graded", "Graded"
         RETURNED = "returned", "Returned for Revision"
 
+    # The grade a mentor picks to send work back instead of accepting it.
+    NEEDS_REVISION = "Needs Revision"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     assignment = models.ForeignKey(
         Assignment, on_delete=models.CASCADE, related_name="submissions"

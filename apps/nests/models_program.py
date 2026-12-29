@@ -15,6 +15,7 @@ import uuid
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 
 from core.mixins import SoftDeleteMixin, TimestampMixin
 
@@ -252,6 +253,22 @@ class ProgramEnrollment(TimestampMixin, models.Model):
 
     rules_snapshot = models.JSONField(default=dict, blank=True)
 
+    @classmethod
+    def close_open(cls, enrollments, reason: str) -> None:
+        """End every open enrollment, so the mentee is free to join another nest.
+
+        Saved one by one because signals keep memberships in step.
+        """
+        open_statuses = {
+            cls.Status.ACTIVE: cls.Status.RELEASED,
+            cls.Status.PENDING: cls.Status.REJECTED,
+        }
+        for enrollment in enrollments.filter(status__in=list(open_statuses)):
+            enrollment.status = open_statuses[enrollment.status]
+            enrollment.ended_at = timezone.now()
+            enrollment.exit_reason = reason
+            enrollment.save(update_fields=["status", "ended_at", "exit_reason", "updated_at"])
+
     class Meta:
         db_table = "nest_program_enrollments"
         ordering = ["-requested_at"]
@@ -278,6 +295,18 @@ class ProgramEnrollment(TimestampMixin, models.Model):
     @property
     def is_terminal(self) -> bool:
         return self.status in self._TERMINAL_STATUSES
+
+    def progress_summary(self) -> dict:
+        """Objective counts, measured by the same rules that complete() enforces."""
+        from .evaluators import evaluate_enrollment
+
+        progress = evaluate_enrollment(self)
+        objectives = progress["objectives"]
+        return {
+            "objectives_count": len(objectives),
+            "objectives_completed": sum(o["is_met"] for o in objectives),
+            "can_complete": progress["all_met"],
+        }
 
 
 # ---------------------------------------------------------------------------

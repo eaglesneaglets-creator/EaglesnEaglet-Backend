@@ -33,6 +33,7 @@ class PointConfiguration(TimestampMixin, models.Model):
         ("post_created", "Post Created"),
         ("resource_shared", "Resource Shared"),
         ("event_attended", "Event Attended"),
+        ("donation", "Donation Made"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

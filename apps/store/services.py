@@ -5,14 +5,21 @@ Business logic for product catalog, cart management, and order lifecycle.
 """
 
 import logging
+import uuid
+from datetime import timedelta
 from decimal import Decimal
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import F
+from django.utils import timezone
 from django.utils.text import slugify
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
-from .models import Category, Product, ProductImage, Cart, CartItem, Order, OrderItem
+from .models import (
+    Cart, CartItem, Category, Order, OrderItem, OrderStatusHistory,
+    PaymentAttempt, Product, ProductImage,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -350,6 +357,84 @@ class StoreService:
         except Order.DoesNotExist:
             raise NotFound("Order not found.")
 
+    # Statuses a successful payment may move to PAID.
+    PAYABLE_STATUSES = (Order.Status.PENDING, Order.Status.PAYMENT_PENDING)
+
+    @staticmethod
+    @transaction.atomic
+    def start_payment_attempt(user, order_id: str) -> Order:
+        """Give the order a fresh Paystack reference, keeping earlier ones on record."""
+        try:
+            order = Order.objects.select_for_update().get(pk=order_id, user=user)
+        except Order.DoesNotExist:
+            raise NotFound("Order not found.")
+        if order.status not in StoreService.PAYABLE_STATUSES:
+            raise ValidationError(
+                {"status": f"Order cannot be paid in '{order.status}' status."}
+            )
+        # Paystack does not allow a reference to be reused, even on retry.
+        attempt = PaymentAttempt.objects.create(
+            order=order, reference=f"{order.id}-{uuid.uuid4().hex[:8]}"
+        )
+        order.paystack_reference = attempt.reference
+        order.status = Order.Status.PAYMENT_PENDING
+        order.save(update_fields=["paystack_reference", "status", "updated_at"])
+        return order
+
+    @staticmethod
+    def payment_references(order: Order) -> list[str]:
+        """Every reference issued for this order, newest first."""
+        references = list(order.payment_attempts.values_list("reference", flat=True))
+        # Orders created before PaymentAttempt existed only have this field.
+        if order.paystack_reference and order.paystack_reference not in references:
+            references.append(order.paystack_reference)
+        return references
+
+    @staticmethod
+    def _order_id_for_reference(reference: str):
+        attempt = PaymentAttempt.objects.filter(reference=reference).first()
+        if attempt:
+            return attempt.order_id
+        order = Order.objects.filter(paystack_reference=reference).only("id").first()
+        if order:
+            return order.id
+        raise NotFound(f"Order with reference '{reference}' not found.")
+
+    @staticmethod
+    def _restock(order: Order) -> None:
+        for item in order.items.all():
+            Product.objects.filter(pk=item.product_id).update(
+                stock_quantity=F("stock_quantity") + item.quantity
+            )
+
+    @staticmethod
+    def _reserve_stock(order: Order) -> bool:
+        """Take the order's items out of stock again. False if any is unavailable."""
+        items = list(order.items.all())
+        products = {
+            p.id: p
+            for p in Product.objects.select_for_update()
+            .filter(pk__in=[i.product_id for i in items]).order_by("pk")
+        }
+        if any(products[i.product_id].stock_quantity < i.quantity for i in items):
+            return False
+        for item in items:
+            Product.objects.filter(pk=item.product_id).update(
+                stock_quantity=F("stock_quantity") - item.quantity
+            )
+        return True
+
+    @staticmethod
+    def _record_payment_needing_refund(order: Order, transaction_id: str, reason: str) -> None:
+        """Money arrived that we can't apply to the order: leave an audit trail."""
+        note = f"REFUND NEEDED: {reason} Paystack transaction {transaction_id}."
+        if order.status_history.filter(note=note).exists():
+            return  # webhook retry
+        logger.error("Order %s: %s", order.id, note)
+        OrderStatusHistory.objects.create(
+            order=order, from_status=order.status, to_status=order.status, note=note,
+        )
+
     @staticmethod
     @transaction.atomic
     def mark_order_paid(
@@ -359,27 +444,37 @@ class StoreService:
         currency: str = None,
     ) -> Order:
         """
-        Idempotent: if order is already PAID, return immediately without any write.
+        Apply a successful Paystack payment to its order. Safe to call repeatedly.
 
         ``amount_minor`` / ``currency`` are what Paystack reports was actually
         charged. When supplied they must match the order (Paystack's own
         guidance: verify amount before giving value). A mismatch is logged and
         the order is left unpaid for manual review.
 
-        Uses select_for_update() to prevent a race condition where two concurrent
-        Celery workers (triggered by Paystack webhook retries) both see status=PENDING
-        and both write PAID — without the lock both writes succeed causing duplicate
-        processing.  With the lock, the second worker waits, then sees PAID and exits.
-        """
-        try:
-            order = Order.objects.select_for_update().get(paystack_reference=reference)
-        except Order.DoesNotExist:
-            raise NotFound(f"Order with reference '{reference}' not found.")
+        Only an unpaid order moves to PAID, so re-checking a payment never moves
+        a shipped or refunded order backwards. An order that was cancelled (or
+        expired) before the money arrived is revived if its items are still in
+        stock; otherwise the payment is recorded as needing a refund.
 
-        if order.status == Order.Status.PAID:
-            # Idempotency guard — safe to call multiple times (Paystack retries webhooks)
-            logger.info("Idempotency guard: order %s already PAID, skipping.", order.id)
-            return order  # EARLY RETURN — no DB write
+        The row lock serialises concurrent webhook retries and verify calls.
+        """
+        order_id = StoreService._order_id_for_reference(reference)
+        order = Order.objects.select_for_update().get(pk=order_id)
+        transaction_id = str(transaction_id)
+
+        if order.paystack_transaction_id:
+            if order.paystack_transaction_id == transaction_id:
+                logger.info("Order %s: payment already applied, skipping.", order.id)
+            else:
+                StoreService._record_payment_needing_refund(
+                    order, transaction_id, "The order was already paid by another transaction."
+                )
+            return order
+
+        revivable = order.status == Order.Status.CANCELLED
+        if order.status not in StoreService.PAYABLE_STATUSES and not revivable:
+            logger.info("Order %s is '%s'; payment status unchanged.", order.id, order.status)
+            return order
 
         expected_minor = int(order.total_amount * 100)
         if amount_minor is not None:
@@ -401,9 +496,20 @@ class StoreService:
             )
             return order
 
+        if revivable and not StoreService._reserve_stock(order):
+            StoreService._record_payment_needing_refund(
+                order, transaction_id, "Paid after cancellation and the items are out of stock."
+            )
+            return order
+
+        if revivable:
+            OrderStatusHistory.objects.create(
+                order=order, from_status=order.status, to_status=Order.Status.PAID,
+                note="Payment arrived after cancellation; stock reserved again.",
+            )
         order.status = Order.Status.PAID
-        order.paystack_transaction_id = str(transaction_id)
-        order.save(update_fields=["status", "paystack_transaction_id"])
+        order.paystack_transaction_id = transaction_id
+        order.save(update_fields=["status", "paystack_transaction_id", "updated_at"])
         logger.info("Order %s marked PAID. Paystack transaction: %s", order.id, transaction_id)
         return order
 
@@ -414,16 +520,36 @@ class StoreService:
             order = Order.objects.select_for_update().get(pk=order_id, user=user)
         except Order.DoesNotExist:
             raise NotFound("Order not found.")
-        if order.status not in (Order.Status.PENDING, Order.Status.PAYMENT_PENDING):
+        if order.status not in StoreService.PAYABLE_STATUSES:
             raise ValidationError(
                 {"status": f"Cannot cancel an order in '{order.status}' status."}
             )
-        # Restore stock
-        for item in order.items.select_related("product").all():
-            Product.objects.filter(pk=item.product_id).update(
-                stock_quantity=F("stock_quantity") + item.quantity
-            )
+        StoreService._restock(order)
         order.status = Order.Status.CANCELLED
-        order.save(update_fields=["status"])
+        order.save(update_fields=["status", "updated_at"])
         logger.info("Order cancelled: %s by %s", order.id, user.email)
         return order
+
+    @staticmethod
+    def expire_unpaid_orders() -> int:
+        """Cancel unpaid orders past the limit and put their items back in stock."""
+        cutoff = timezone.now() - timedelta(minutes=settings.STORE_UNPAID_ORDER_MINUTES)
+        stale = Order.objects.filter(
+            status__in=StoreService.PAYABLE_STATUSES, updated_at__lt=cutoff,
+        ).values_list("pk", flat=True)
+
+        expired = 0
+        for pk in list(stale):
+            with transaction.atomic():
+                order = Order.objects.select_for_update().get(pk=pk)
+                if order.status not in StoreService.PAYABLE_STATUSES or order.updated_at >= cutoff:
+                    continue  # paid, or payment restarted, since the query above
+                StoreService._restock(order)
+                OrderStatusHistory.objects.create(
+                    order=order, from_status=order.status, to_status=Order.Status.CANCELLED,
+                    note="Cancelled automatically: not paid in time.",
+                )
+                order.status = Order.Status.CANCELLED
+                order.save(update_fields=["status", "updated_at"])
+                expired += 1
+        return expired

@@ -19,6 +19,7 @@ from apps.nests.services import (
     NoActiveProgram,
     InvalidTransition,
 )
+from core.testing import approve_member
 
 User = get_user_model()
 
@@ -30,10 +31,10 @@ User = get_user_model()
 
 @pytest.fixture
 def eagle(db):
-    return User.objects.create_user(
+    return approve_member(User.objects.create_user(
         email="eagle@test.com", password="pass",
         role=User.Role.EAGLE, first_name="Eagle", last_name="One",
-    )
+    ))
 
 
 @pytest.fixture
@@ -46,10 +47,10 @@ def other_eagle(db):
 
 @pytest.fixture
 def eaglet(db):
-    return User.objects.create_user(
+    return approve_member(User.objects.create_user(
         email="eaglet@test.com", password="pass",
         role=User.Role.EAGLET, first_name="Eaglet", last_name="One",
-    )
+    ))
 
 
 @pytest.fixture

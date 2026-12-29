@@ -14,7 +14,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.core.mail import send_mail
 from django.template.loader import render_to_string
-from django.utils.html import strip_tags
+from core.email_text import html_to_text
 
 from .constants import EMAIL_SUBJECTS
 
@@ -62,7 +62,7 @@ def _send_templated_email(task, user_id, email_name, template, subject_key,
         }
 
         html_message = render_to_string(template, context)
-        plain_message = strip_tags(html_message)
+        plain_message = html_to_text(html_message)
 
         subject = EMAIL_SUBJECTS.get(subject_key, subject_fallback) if subject_fallback else EMAIL_SUBJECTS[subject_key]
 
@@ -340,73 +340,80 @@ def send_profile_changes_requested_email(self, user_id, role, review_notes):
 # C8 — DATABASE BACKUP TASK
 # =============================================================================
 
+BACKUPS_TO_KEEP = 7
+BACKUP_KEY_PREFIX = 'private/backups/'
+
+
+def _store_backup_in_bucket(name: str, data: bytes) -> None:
+    from core import object_storage
+
+    object_storage.put_bytes(f"{BACKUP_KEY_PREFIX}{name}", data, 'application/gzip')
+    listing = object_storage.client().list_objects_v2(
+        Bucket=object_storage.bucket(), Prefix=BACKUP_KEY_PREFIX,
+    )
+    # Names are timestamped, so alphabetical order is age order.
+    keys = sorted(item['Key'] for item in listing.get('Contents', []))
+    for old in keys[:-BACKUPS_TO_KEEP]:
+        object_storage.delete(old)
+
+
+def _store_backup_locally(name: str, data: bytes) -> None:
+    from pathlib import Path
+
+    backup_dir = Path(settings.BASE_DIR) / 'backups'
+    backup_dir.mkdir(exist_ok=True)
+    (backup_dir / name).write_bytes(data)
+    for old in sorted(backup_dir.glob('db_backup_*.sql.gz'))[:-BACKUPS_TO_KEEP]:
+        old.unlink()
+
+
 @shared_task(name='users.backup_database')
 def backup_database():
     """
     Create a gzip-compressed pg_dump backup of the primary database.
 
-    - Stores backups under BASE_DIR/backups/db_backup_<timestamp>.sql.gz
-    - Retains the 7 most recent backups; older files are deleted automatically
+    - Stored in the private area of the storage bucket when one is configured,
+      because a container's own disk is wiped on every deploy. Falls back to
+      BASE_DIR/backups/ without a bucket (local development).
+    - Keeps the 7 most recent backups
     - Scheduled daily at 02:00 UTC via CELERY_BEAT_SCHEDULE
 
-    Credentials are read from settings.DATABASES['default'] so no extra
-    configuration is needed beyond the standard Django DB settings.
+    Any failure raises, so the task shows as failed and reaches Sentry instead
+    of quietly leaving the site without backups.
     """
     from datetime import datetime, timezone as dt_timezone
-    from pathlib import Path
+
+    from core import object_storage
 
     db = settings.DATABASES['default']
-    backup_dir = Path(settings.BASE_DIR) / 'backups'
-    backup_dir.mkdir(exist_ok=True)
+    result = subprocess.run(
+        [
+            'pg_dump',
+            '--host', db.get('HOST') or 'localhost',
+            '--port', str(db.get('PORT') or 5432),
+            '--username', db['USER'],
+            '--no-password',
+            '--format', 'plain',
+            db['NAME'],
+        ],
+        capture_output=True,
+        env={**os.environ, 'PGPASSWORD': db.get('PASSWORD', '')},
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"pg_dump exited {result.returncode}: {result.stderr.decode(errors='replace')[:1000]}"
+        )
 
+    data = gzip.compress(result.stdout)
     timestamp = datetime.now(dt_timezone.utc).strftime('%Y%m%d_%H%M%S')
-    output_path = backup_dir / f"db_backup_{timestamp}.sql.gz"
-
-    cmd = [
-        'pg_dump',
-        '--host', db.get('HOST', 'localhost'),
-        '--port', str(db.get('PORT', 5432)),
-        '--username', db['USER'],
-        '--no-password',
-        '--format', 'plain',
-        db['NAME'],
-    ]
-
-    env = {**os.environ, 'PGPASSWORD': db.get('PASSWORD', '')}
-
-    try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            env=env,
-        )
-
-        if result.returncode != 0:
-            logger.error(
-                "backup_database: pg_dump exited %d — %s",
-                result.returncode,
-                result.stderr.decode(errors='replace'),
-            )
-            return
-
-        with gzip.open(output_path, 'wb') as f:
-            f.write(result.stdout)
-
-        size_kb = output_path.stat().st_size // 1024
-        logger.info("backup_database: created %s (%d KB)", output_path.name, size_kb)
-
-        # Rotate — keep only the 7 most recent backups
-        backups = sorted(backup_dir.glob('db_backup_*.sql.gz'))
-        for old in backups[:-7]:
-            old.unlink()
-            logger.info("backup_database: removed old backup %s", old.name)
-
-    except FileNotFoundError:
-        logger.error(
-            "backup_database: pg_dump not found — ensure postgresql-client is installed."
-        )
-    except Exception as exc:
-        logger.error("backup_database: unexpected error — %s", exc)
+    name = f"db_backup_{timestamp}.sql.gz"
+    if object_storage.is_configured():
+        _store_backup_in_bucket(name, data)
+    else:
+        logger.warning("backup_database: no storage bucket configured; saving to local disk only.")
+        _store_backup_locally(name, data)
+    logger.info("backup_database: created %s (%d KB)", name, len(data) // 1024)
+    return name
 
 
 # =============================================================================
@@ -423,7 +430,7 @@ def _send_raw_templated_email(template, subject_key, recipient, context):
     notice goes to OLD address — neither matches user.email at send time.
     """
     html_message = render_to_string(template, context)
-    plain_message = strip_tags(html_message)
+    plain_message = html_to_text(html_message)
     subject = EMAIL_SUBJECTS[subject_key]
 
     send_mail(

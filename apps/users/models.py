@@ -287,6 +287,25 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampMixin):
         )
 
     @property
+    def is_approved_member(self):
+        """True once an admin has approved this user's profile (KYC).
+
+        Admins are always approved. Mentors need an approved MentorKYC and
+        mentees an approved MenteeKYC. A mentee promoted through an approved
+        MentorApplication also counts, since that is an admin approval too.
+        """
+        if self.is_admin:
+            return True
+        relation = {
+            self.Role.EAGLE: 'mentor_kyc',
+            self.Role.EAGLET: 'mentee_kyc',
+        }.get(self.role)
+        kyc = getattr(self, relation, None) if relation else None
+        if kyc is not None and kyc.status == 'approved':
+            return True
+        return self.is_eagle and self.mentor_applications.filter(status='approved').exists()
+
+    @property
     def is_stacked_admin(self):
         """True when an Eagle mentor also holds platform-admin privileges."""
         return self.role == self.Role.EAGLE and self.is_platform_staff
@@ -526,11 +545,26 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampMixin):
         ])
 
     def soft_delete(self):
-        """Soft delete the user."""
+        """Close the account and remove everything that identifies the person."""
         self.deleted_at = timezone.now()
         self.is_active = False
+        self.is_staff = False
+        self.is_platform_staff = False
         self.email = f'deleted_{self.id}@deleted.invalid'
-        self.save(update_fields=['deleted_at', 'is_active', 'email'])
+        self.first_name = 'Deleted'
+        self.last_name = 'member'
+        self.phone_number = ''
+        self.bio = ''
+        self.date_of_birth = None
+        self.avatar = None
+        self.profile_picture_url = ""
+        self.google_id = ""
+        self.last_login_ip = None
+        self.set_unusable_password()
+        self.save()
+        # The verification photo doubles as the profile picture.
+        MentorKYC.objects.filter(user=self).update(display_picture='')
+        MenteeKYC.objects.filter(user=self).update(display_picture='')
 
 
 class UserProfile(TimestampMixin):
@@ -972,7 +1006,11 @@ class MentorKYC(TimestampMixin):
             self.reviewed_at = timezone.now()
             self.reviewed_by = reviewer
             self.review_notes = notes
-            self.save(update_fields=['status', 'reviewed_at', 'reviewed_by', 'review_notes'])
+            # Shown to the applicant; review_notes can also hold internal notes.
+            self.rejection_reason = notes
+            self.save(update_fields=[
+                'status', 'reviewed_at', 'reviewed_by', 'review_notes', 'rejection_reason',
+            ])
 
 
 class EagletProfile(TimestampMixin):
@@ -1348,7 +1386,11 @@ class MenteeKYC(TimestampMixin):
             self.reviewed_at = timezone.now()
             self.reviewed_by = reviewer
             self.review_notes = notes
-            self.save(update_fields=['status', 'reviewed_at', 'reviewed_by', 'review_notes'])
+            # Shown to the applicant; review_notes can also hold internal notes.
+            self.rejection_reason = notes
+            self.save(update_fields=[
+                'status', 'reviewed_at', 'reviewed_by', 'review_notes', 'rejection_reason',
+            ])
 
 
 class MentorAvailability(TimestampMixin, models.Model):

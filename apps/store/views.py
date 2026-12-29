@@ -7,17 +7,19 @@ Product catalog (public read, admin write), cart management, and order lifecycle
 import json
 import logging
 
+from django.db import transaction
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from rest_framework import status
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import MultiPartParser, JSONParser, FormParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ViewSet
 
-from core.permissions import IsAdmin, IsSuperAdmin
+from core.permissions import IsAdmin, IsApprovedMember, IsSuperAdmin
 
 logger = logging.getLogger(__name__)
 
@@ -93,8 +95,11 @@ class ProductViewSet(ViewSet):
         search = request.query_params.get("search")
         is_admin = request.user.is_authenticated and request.user.is_admin
         if is_admin:
+            statuses = [ProductModel.Status.PUBLISHED, ProductModel.Status.DRAFT]
+            if request.query_params.get("include_archived") == "true":
+                statuses.append(ProductModel.Status.ARCHIVED)
             qs = ProductModel.objects.filter(
-                status__in=[ProductModel.Status.PUBLISHED, ProductModel.Status.DRAFT]
+                status__in=statuses
             ).select_related("category").prefetch_related("images")
             if category_slug:
                 qs = qs.filter(category__slug=category_slug)
@@ -166,6 +171,13 @@ class ProductImageUploadView(APIView):
                 {"success": False, "error": {"message": "Image not found."}},
                 status=status.HTTP_404_NOT_FOUND,
             )
+        # The product keeps a main photo as long as it has any photo.
+        remaining = ProductImage.objects.filter(product_id=product_id).order_by("display_order")
+        if not remaining.filter(is_primary=True).exists():
+            first = remaining.first()
+            if first:
+                first.is_primary = True
+                first.save(update_fields=["is_primary", "updated_at"])
         return Response({"success": True}, status=status.HTTP_200_OK)
 
 
@@ -223,6 +235,12 @@ class OrderViewSet(ViewSet):
     POST /store/orders/<id>/cancel/  — cancel pending order
     """
     permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        permissions = super().get_permissions()
+        if self.action == "create":
+            permissions.append(IsApprovedMember())
+        return permissions
 
     def list(self, request):
         orders = StoreService.get_user_orders(request.user)
@@ -329,10 +347,11 @@ class AdminOrderViewSet(ViewSet):
         return success(AdminOrderDetailSerializer(order).data)
 
     @action(detail=True, methods=["patch"], url_path="update-status")
+    @transaction.atomic
     def update_status(self, request, pk=None):
         from rest_framework.exceptions import NotFound
         try:
-            order = Order.objects.select_related("user").get(pk=pk)
+            order = Order.objects.select_for_update().get(pk=pk)
         except Order.DoesNotExist:
             raise NotFound("Order not found.")
 
@@ -345,6 +364,8 @@ class AdminOrderViewSet(ViewSet):
         new_status = serializer.validated_data["status"]
         note = serializer.validated_data.get("note", "")
 
+        if new_status == Order.Status.CANCELLED:
+            StoreService._restock(order)  # nothing has shipped yet at this point
         order.status = new_status
         order.save(update_fields=["status", "updated_at"])
 
@@ -412,20 +433,7 @@ class InitializePaymentView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk=None):
-        order = StoreService.get_order_detail(request.user, pk)
-
-        if order.status not in (Order.Status.PENDING, Order.Status.PAYMENT_PENDING):
-            return Response(
-                {"success": False, "error": {"message": f"Order cannot be paid in '{order.status}' status."}},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        # Fresh reference per attempt — Paystack does not allow reuse even on retry.
-        import time
-        order.paystack_reference = f"{order.id}-{int(time.time())}"
-        order.status = Order.Status.PAYMENT_PENDING
-        order.save(update_fields=["paystack_reference", "status"])
-
+        order = StoreService.start_payment_attempt(request.user, pk)
         data = PaystackService.initialize_payment(order, request.user)
         return success(data)
 
@@ -440,31 +448,46 @@ class VerifyPaymentView(APIView):
     Returns: updated OrderDetailSerializer data
     """
     permission_classes = [IsAuthenticated]
+    MAX_REFERENCES = 5  # one Paystack call each
 
     def post(self, request, pk=None):
         order = StoreService.get_order_detail(request.user, pk)
 
-        if not order.paystack_reference:
+        references = StoreService.payment_references(order)
+        if not references:
             return Response(
                 {"success": False, "error": {"message": "No payment reference found for this order."}},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        result = PaystackService.verify_payment(order.paystack_reference)
-        pay_status = result.get("status") if isinstance(result, dict) else getattr(result, "status", None)
-
-        if pay_status == "success":
-            txn_id = str(result.get("id", "")) if isinstance(result, dict) else str(getattr(result, "id", ""))
-            order = StoreService.mark_order_paid(
-                order.paystack_reference, txn_id,
-                amount_minor=result.get("amount"),
-                currency=result.get("currency"),
-            )
+        if order.paystack_transaction_id is None:
+            self._apply_successful_payment(references[:self.MAX_REFERENCES])
 
         order = Order.objects.prefetch_related(
             "items", "items__product", "items__product__images"
         ).get(pk=order.pk)
         return success(OrderDetailSerializer(order).data)
+
+
+    @staticmethod
+    def _apply_successful_payment(references) -> None:
+        """Find the attempt the customer actually paid and apply it."""
+        error = None
+        for reference in references:
+            try:
+                result = PaystackService.verify_payment(reference)
+            except ValidationError as exc:
+                error = exc  # e.g. an attempt whose Paystack page was never opened
+                continue
+            if result.get("status") == "success":
+                StoreService.mark_order_paid(
+                    reference, str(result.get("id", "")),
+                    amount_minor=result.get("amount"),
+                    currency=result.get("currency"),
+                )
+                return
+        if error and len(references) == 1:
+            raise error
 
 
 @method_decorator(csrf_exempt, name="dispatch")

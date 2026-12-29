@@ -254,11 +254,24 @@ CELERY_TASK_SOFT_TIME_LIMIT = 240  # 4 minutes
 
 # Celery Beat — periodic tasks
 from celery.schedules import crontab
+# Unpaid store orders are cancelled and restocked after this long.
+STORE_UNPAID_ORDER_MINUTES = int(os.environ.get('STORE_UNPAID_ORDER_MINUTES', '120'))
+
 CELERY_BEAT_SCHEDULE = {
     # Clean up expired UserSession rows once a day at 03:00 UTC
     'cleanup-expired-sessions': {
         'task': 'users.cleanup_expired_sessions',
         'schedule': crontab(hour=3, minute=0),
+    },
+    # Return stock held by orders nobody paid for
+    'expire-unpaid-orders': {
+        'task': 'apps.store.tasks.expire_unpaid_orders',
+        'schedule': crontab(minute='*/15'),
+    },
+    # Settle donations whose Hubtel callback never arrived
+    'settle-open-donations': {
+        'task': 'apps.donations.tasks.settle_open_donations',
+        'schedule': crontab(minute='*/10'),
     },
     # C8: pg_dump backup — runs daily at 02:00 UTC, keeps last 7 files
     'backup-database': {
