@@ -81,19 +81,17 @@ class ContentModule(SoftDeleteMixin, TimestampMixin, models.Model):
 
     @property
     def item_count(self) -> int:
-        return self.items.count()
+        return len(self.items.all())  # uses the prefetched lessons when there are any
 
     @property
     def total_duration_minutes(self) -> int:
-        return self.items.aggregate(
-            total=models.Sum("duration_minutes")
-        )["total"] or 0
+        return sum(item.duration_minutes for item in self.items.all())
 
     @property
     def primary_type(self) -> str:
         """Infers the content type based on the first item."""
-        first_item = self.items.first()
-        return first_item.content_type if first_item else "document"
+        items = self.items.all()
+        return items[0].content_type if items else "document"
 
 
 # ---------------------------------------------------------------------------

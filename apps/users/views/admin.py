@@ -56,8 +56,7 @@ class AdminKYCListView(APIView):
         per_page = min(int(request.GET.get('per_page', 20)), 100)
 
         # Build results based on role filter
-        mentor_applications = []
-        mentee_applications = []
+        querysets = {}
 
         # Query mentors if needed
         if role_filter in ['mentor', 'all']:
@@ -76,7 +75,7 @@ class AdminKYCListView(APIView):
                     Q(user__last_name__icontains=search)
                 )
 
-            mentor_applications = list(mentor_qs)
+            querysets['mentor'] = mentor_qs
 
         # Query mentees if needed
         if role_filter in ['mentee', 'all']:
@@ -95,37 +94,42 @@ class AdminKYCListView(APIView):
                     Q(user__last_name__icontains=search)
                 )
 
-            mentee_applications = list(mentee_qs)
+            querysets['mentee'] = mentee_qs
 
-        # Serialize applications with role tag
-        all_applications = []
-
-        for kyc in mentor_applications:
-            data = MentorKYCListSerializer(kyc).data
-            data['role'] = 'mentor'
-            data['role_display'] = 'Eagle (Mentor)'
-            all_applications.append(data)
-
-        for kyc in mentee_applications:
-            data = MenteeKYCListSerializer(kyc).data
-            data['role'] = 'mentee'
-            data['role_display'] = 'Eaglet (Mentee)'
-            all_applications.append(data)
-
-        # Sort combined list
+        # Order the two lists together using only ids and dates, then load and
+        # serialize just the requested page.
         reverse = ordering.startswith('-')
         sort_field = ordering.lstrip('-')
-        if sort_field in ['submitted_at', 'created_at']:
-            all_applications.sort(
-                key=lambda x: x.get(sort_field) or '',
-                reverse=reverse
-            )
+        if sort_field not in ('submitted_at', 'created_at'):
+            sort_field, reverse = 'submitted_at', True
 
-        # Pagination
-        total = len(all_applications)
+        entries = [
+            (sort_value, role, pk)
+            for role, queryset in querysets.items()
+            for pk, sort_value in queryset.order_by('-created_at').values_list('pk', sort_field)
+        ]
+        # Drafts have no submission date and count as the oldest.
+        entries.sort(key=lambda entry: (entry[0] is not None, entry[0] or 0), reverse=reverse)
+
+        total = len(entries)
         start = (page - 1) * per_page
-        end = start + per_page
-        paginated = all_applications[start:end]
+        page_entries = entries[start:start + per_page]
+
+        serializer_classes = {
+            'mentor': (MentorKYCListSerializer, 'Eagle (Mentor)'),
+            'mentee': (MenteeKYCListSerializer, 'Eaglet (Mentee)'),
+        }
+        loaded = {
+            role: queryset.in_bulk([pk for _, entry_role, pk in page_entries if entry_role == role])
+            for role, queryset in querysets.items()
+        }
+        paginated = []
+        for _, role, pk in page_entries:
+            kyc = loaded[role].get(pk)
+            if kyc is None:  # deleted in between
+                continue
+            serializer_class, role_display = serializer_classes[role]
+            paginated.append({**serializer_class(kyc).data, 'role': role, 'role_display': role_display})
 
         # Get summary counts using aggregate (2 queries instead of 14)
         def _get_status_counts(model):
@@ -650,12 +654,34 @@ class AdminDashboardStatsView(APIView):
 
     permission_classes = [IsAuthenticated, IsAdmin]
 
+    @staticmethod
+    def _registrations(period):
+        """Sign-ups for each of the last 8 weeks (from Monday) or 6 months, empty ones included."""
+        from datetime import timedelta
+        from django.db.models import Count
+        from django.db.models.functions import TruncMonth, TruncWeek
+
+        today = timezone.localdate()
+        if period == 'monthly':
+            months = [divmod(today.year * 12 + today.month - 1 - back, 12) for back in range(5, -1, -1)]
+            starts = [today.replace(year=year, month=month + 1, day=1) for year, month in months]
+            start_of = TruncMonth('created_at')
+        else:
+            monday = today - timedelta(days=today.weekday())
+            starts = [monday - timedelta(weeks=back) for back in range(7, -1, -1)]
+            start_of = TruncWeek('created_at')
+
+        counts = {
+            row['start'].date(): row['count']
+            for row in User.objects.filter(created_at__date__gte=starts[0], deleted_at__isnull=True)
+            .annotate(start=start_of).values('start').annotate(count=Count('id')).order_by('start')
+        }
+        return [{'date': start.isoformat(), 'count': counts.get(start, 0)} for start in starts]
+
     def get(self, request):
         from django.db.models import Count
-        from django.db.models.functions import TruncDate, TruncWeek
-        from datetime import timedelta
 
-        period = request.query_params.get('period', 'weekly')
+        period = 'monthly' if request.query_params.get('period') == 'monthly' else 'weekly'
 
         # User stats
         total_users = User.objects.filter(deleted_at__isnull=True).count()
@@ -684,36 +710,7 @@ class AdminDashboardStatsView(APIView):
         # Combined pending KYC
         total_pending_kyc = (mentor_kyc_stats['pending'] or 0) + (mentee_kyc_stats['pending'] or 0)
 
-        # Registration chart data based on period
-        if period == 'monthly':
-            # Last 30 days — aggregated by week (4 data points)
-            month_ago = timezone.now() - timedelta(days=28)
-            recent_registrations = list(
-                User.objects.filter(
-                    created_at__gte=month_ago,
-                    deleted_at__isnull=True
-                ).annotate(
-                    week=TruncWeek('created_at')
-                ).values('week').annotate(
-                    count=Count('id')
-                ).order_by('week')
-            )
-            # Convert week dates to ISO strings for JSON serialization
-            for entry in recent_registrations:
-                entry['date'] = entry.pop('week').isoformat()[:10]
-        else:
-            # Last 7 days — daily granularity
-            week_ago = timezone.now() - timedelta(days=7)
-            recent_registrations = list(
-                User.objects.filter(
-                    created_at__gte=week_ago,
-                    deleted_at__isnull=True
-                ).annotate(
-                    date=TruncDate('created_at')
-                ).values('date').annotate(
-                    count=Count('id')
-                ).order_by('date')
-            )
+        recent_registrations = self._registrations(period)
 
         # Recent activity (last 10 events from various sources)
         recent_activity = []
@@ -814,8 +811,11 @@ class AdminUserListView(APIView):
     permission_classes = [IsAuthenticated, IsAdmin]
 
     def get(self, request):
-        from django.db.models import Q, Count, Sum, Value
+        from django.db.models import Q, Count, OuterRef, Subquery, Sum, Value
         from django.db.models.functions import Coalesce
+        from apps.content.models import AssignmentSubmission, ContentModule, ContentProgress
+        from apps.nests.models import Nest, NestMembership
+        from apps.points.models import PointTransaction
         from ..serializers import AdminUserSerializer
 
         role_filter = request.GET.get('role', 'all')
@@ -840,25 +840,29 @@ class AdminUserListView(APIView):
             'mentor_kyc', 'mentee_kyc'
         )
 
-        # Annotate with activity metrics
+        # Each metric is its own subquery. Joining all six tables in one query
+        # multiplies their rows together: it took 24 s with 2,000 members, and
+        # counted every point once per progress row and submission.
+        def per_user(queryset, user_field, value):
+            totals = (
+                queryset.filter(**{user_field: OuterRef('pk')})
+                .order_by().values(user_field).annotate(value=value).values('value')
+            )
+            return Coalesce(Subquery(totals), Value(0))
+
         qs = qs.annotate(
-            total_points=Coalesce(Sum('point_transactions__points'), Value(0)),
-            nests_count=Count('owned_nests', distinct=True),
-            eaglets_count=Count(
-                'owned_nests__memberships',
-                filter=Q(owned_nests__memberships__status='active'),
-                distinct=True,
+            total_points=per_user(PointTransaction.objects, 'user', Sum('points')),
+            nests_count=per_user(Nest.all_objects, 'eagle', Count('pk')),
+            eaglets_count=per_user(
+                NestMembership.objects.filter(status='active'), 'nest__eagle', Count('pk'),
             ),
-            content_created=Count('created_modules', distinct=True),
-            content_completed=Count(
-                'content_progress',
-                filter=Q(content_progress__status='completed'),
-                distinct=True,
+            content_created=per_user(ContentModule.all_objects, 'created_by', Count('pk')),
+            content_completed=per_user(
+                ContentProgress.objects.filter(status='completed'), 'user', Count('pk'),
             ),
-            assignments_completed=Count(
-                'assignment_submissions',
-                filter=Q(assignment_submissions__status__in=['submitted', 'graded']),
-                distinct=True,
+            assignments_completed=per_user(
+                AssignmentSubmission.objects.filter(status__in=['submitted', 'graded']),
+                'user', Count('pk'),
             ),
         )
 

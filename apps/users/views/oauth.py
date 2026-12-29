@@ -16,6 +16,7 @@ from rest_framework.response import Response
 from rest_framework.permissions import AllowAny
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from core.db import release_shared_connection
 from core.throttling import LoginRateThrottle
 
 logger = logging.getLogger(__name__)
@@ -196,6 +197,7 @@ class GoogleOAuthCallbackView(APIView):
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         # Exchange code for tokens
+        release_shared_connection()
         try:
             token_response = requests.post(
                 'https://oauth2.googleapis.com/token',

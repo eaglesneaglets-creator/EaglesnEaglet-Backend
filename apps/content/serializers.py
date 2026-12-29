@@ -47,7 +47,10 @@ class ContentModuleListSerializer(serializers.ModelSerializer):
     progress = serializers.FloatField(read_only=True, default=0.0)
     status = serializers.CharField(read_only=True, default="not_started")
     has_quiz = serializers.SerializerMethodField()
-    resource_gate_cleared = serializers.SerializerMethodField()
+    # For mentees the list view fills these in for the whole page at once.
+    resource_gate_cleared = serializers.BooleanField(read_only=True, default=False)
+    lessons_done = serializers.IntegerField(read_only=True, default=0)
+    nest_name = serializers.CharField(source="nest.name", read_only=True, default=None)
 
     class Meta:
         model = ContentModule
@@ -56,19 +59,12 @@ class ContentModuleListSerializer(serializers.ModelSerializer):
             "order", "points_value", "item_count", "total_duration_minutes",
             "created_by_name", "created_at", "progress", "status",
             "primary_type", "thumbnail_url", "has_quiz", "resource_gate_cleared",
-            "visibility",
+            "visibility", "nest", "nest_name", "lessons_done",
         ]
         read_only_fields = fields
 
     def get_has_quiz(self, obj):
         return hasattr(obj, "quiz")
-
-    def get_resource_gate_cleared(self, obj):
-        request = self.context.get("request")
-        if not request or not hasattr(request, "user"):
-            return False
-        from .services import ProgressService
-        return ProgressService.check_resource_gate(request.user, obj)
 
 
 class ContentModuleDetailSerializer(serializers.ModelSerializer):
@@ -79,11 +75,12 @@ class ContentModuleDetailSerializer(serializers.ModelSerializer):
     item_count = serializers.IntegerField(read_only=True)
     total_duration_minutes = serializers.IntegerField(read_only=True)
     has_quiz = serializers.SerializerMethodField()
+    nest_name = serializers.CharField(source="nest.name", read_only=True, default=None)
 
     class Meta:
         model = ContentModule
         fields = [
-            "id", "title", "description", "nest", "difficulty",
+            "id", "title", "description", "nest", "nest_name", "difficulty",
             "is_published", "order", "points_value", "items",
             "item_count", "total_duration_minutes",
             "created_by", "created_at", "updated_at",
@@ -120,15 +117,16 @@ class ContentItemCreateSerializer(serializers.Serializer):
     """Write serializer for adding a content item."""
 
     title = serializers.CharField(max_length=200)
+    # A quiz belongs to the module (see ModuleQuizViewSet), it is not a lesson.
     content_type = serializers.ChoiceField(
-        choices=ContentItem.ContentType.choices
+        choices=[c for c in ContentItem.ContentType.choices if c[0] != ContentItem.ContentType.QUIZ]
     )
     file = serializers.FileField(required=False)
-    file_url = serializers.URLField(required=False, allow_blank=True)
-    thumbnail_url = serializers.URLField(required=False, allow_blank=True)
+    file_url = serializers.URLField(required=False, allow_blank=True, max_length=500)
+    thumbnail_url = serializers.URLField(required=False, allow_blank=True, max_length=500)
     duration_minutes = serializers.IntegerField(default=0, min_value=0)
     file_size = serializers.IntegerField(default=0, min_value=0)
-    order = serializers.IntegerField(default=0, min_value=0)
+    order = serializers.IntegerField(required=False, min_value=0)
     points_value = serializers.IntegerField(default=0, min_value=0)
     is_required = serializers.BooleanField(default=True)
     thumbnail = serializers.ImageField(required=False, allow_null=True)
@@ -158,6 +156,9 @@ class AssignmentSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         if not request or not request.user.is_authenticated:
             return None
+        # Lists compute this in their own query (see AssignmentViewSet.list).
+        if hasattr(obj, "my_latest_status"):
+            return obj.my_latest_status
         submission = obj.submissions.filter(user=request.user).order_by("-submitted_at").first()
         return submission.status if submission else None
 
@@ -292,6 +293,8 @@ class ModuleQuizCreateSerializer(serializers.Serializer):
                     raise serializers.ValidationError("MCQ questions need at least 2 options.")
                 if q.get("correct_option") is None:
                     raise serializers.ValidationError("MCQ questions must have a correct_option.")
+                if q["correct_option"] >= len(q["options"]):
+                    raise serializers.ValidationError("The correct answer must be one of the options.")
         return value
 
 

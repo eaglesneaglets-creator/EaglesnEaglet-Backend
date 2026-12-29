@@ -174,3 +174,13 @@ EMAIL_SUBJECTS = {
     'email_change_confirm': 'Confirm your new Eagles & Eaglets email',
     'email_change_notice': 'Email change requested on your account',
 }
+
+
+def with_photo(*relations):
+    """Relations to pass to select_related so User.avatar_url needs no extra query.
+
+    avatar_url falls back to the photo in the person's KYC record. Without
+    arguments the names are for a query on User itself.
+    """
+    prefixes = [f"{relation}__" for relation in relations] or [""]
+    return [f"{prefix}{kyc}" for prefix in prefixes for kyc in ("mentor_kyc", "mentee_kyc")]

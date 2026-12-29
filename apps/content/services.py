@@ -8,11 +8,12 @@ and assignment submission/grading.
 import logging
 
 from django.db import transaction
-from django.db.models import Count, Q, QuerySet, Sum
+from django.db.models import Count, Max, Q, QuerySet, Sum
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from apps.nests.models import Nest, NestMembership
+from apps.users.constants import with_photo
 
 from .models import (
     ContentModule,
@@ -52,6 +53,8 @@ class ContentService:
             if user.role != 'admin':
                 raise PermissionDenied("Only admins can create global content modules.")
 
+        # A new module has no lessons yet, so it always starts as a draft.
+        data.pop('is_published', None)
         thumbnail = data.pop('thumbnail', None)
         if thumbnail:
             from core.storage import upload_to_cloudinary
@@ -65,15 +68,30 @@ class ContentService:
         return module
 
     @staticmethod
-    def update_module(user, module_id: str, data: dict) -> ContentModule:
-        """Update a content module (owner or admin only)."""
+    def _editable_module(user, module_id: str) -> ContentModule:
+        """The module, if this user may change it (nest owner or admin)."""
         try:
             module = ContentModule.objects.select_related("nest").get(pk=module_id)
         except ContentModule.DoesNotExist:
             raise NotFound("Module not found.")
+        if not ContentService.can_edit(user, module):
+            raise PermissionDenied("Only the Nest owner or an Admin can change this module.")
+        return module
 
-        if user.role != 'admin' and (not module.nest or module.nest.eagle_id != user.id):
-            raise PermissionDenied("Only the Nest owner or an Admin can update modules.")
+    @staticmethod
+    def can_edit(user, module) -> bool:
+        """Admins, the mentor of the module's nest, or the author when it has no nest."""
+        owner_id = module.nest.eagle_id if module.nest else module.created_by_id
+        return user.role == "admin" or (user.role == "eagle" and owner_id == user.id)
+
+    @staticmethod
+    @transaction.atomic
+    def update_module(user, module_id: str, data: dict) -> ContentModule:
+        """Update a content module (owner or admin only)."""
+        module = ContentService._editable_module(user, module_id)
+        goes_live = data.get("is_published") and not module.is_published
+        if goes_live and not module.items.exists():
+            raise ValidationError({"is_published": "Add at least one lesson before publishing."})
 
         thumbnail = data.pop('thumbnail', None)
         if thumbnail:
@@ -84,43 +102,73 @@ class ContentService:
         for field, value in data.items():
             setattr(module, field, value)
         module.save()
+        if goes_live:
+            ContentService._notify_nest_of_module(module)
         logger.info("Module updated: %s", module.title)
         return module
 
     @staticmethod
     def delete_module(user, module_id: str) -> None:
-        """Delete a content module (owner or admin only)."""
-        try:
-            module = ContentModule.objects.select_related("nest").get(pk=module_id)
-        except ContentModule.DoesNotExist:
-            raise NotFound("Module not found.")
-
-        if user.role != 'admin' and (not module.nest or module.nest.eagle_id != user.id):
-            raise PermissionDenied("Only the Nest owner or an Admin can delete modules.")
-
-        module_title = module.title
-        module.delete()
-        logger.info("Module deleted: %s", module_title)
+        """Take a module away. Kept in the database: mentees earned points and grades in it."""
+        module = ContentService._editable_module(user, module_id)
+        module.soft_delete()
+        logger.info("Module deleted: %s", module.title)
 
     @staticmethod
     def publish_module(user, module_id: str) -> ContentModule:
         """Publish a module, making it visible to Eaglets."""
-        try:
-            module = ContentModule.objects.select_related("nest").get(pk=module_id)
-        except ContentModule.DoesNotExist:
-            raise NotFound("Module not found.")
+        return ContentService.update_module(user, module_id, {"is_published": True})
 
-        if user.role != 'admin' and (not module.nest or module.nest.eagle_id != user.id):
-            raise PermissionDenied("Only the Nest owner or an Admin can publish modules.")
+    @staticmethod
+    def _notify_nest_of_module(module) -> None:
+        """Tell the nest about a new module once, not each time it is republished."""
+        from apps.analytics.services import AnalyticsService
+        from apps.notifications.models import Notification
+        from apps.notifications.services import NotificationService
 
-        if module.items.count() == 0:
-            raise ValidationError(
-                {"module": "Add at least one content item before publishing."}
+        url = f"/eaglet/assignments/{module.id}"
+        kind = Notification.NotificationType.CONTENT_PUBLISHED
+        if not module.nest_id or Notification.objects.filter(notification_type=kind, action_url=url).exists():
+            return
+        members = NestMembership.objects.filter(
+            nest_id=module.nest_id, status="active",
+        ).exclude(user_id=module.nest.eagle_id).select_related("user")
+        for membership in members:
+            NotificationService.create_notification(
+                recipient=membership.user, notification_type=kind, title="New course",
+                message=f"\"{module.title}\" is ready for you in {module.nest.name}.", action_url=url,
             )
+            AnalyticsService.clear_dashboard_cache(str(membership.user_id), membership.user.role)
 
-        module.is_published = True
-        module.save(update_fields=["is_published"])
-        logger.info("Module published: %s", module.title)
+    @staticmethod
+    def readable_modules(user, qs=None):
+        """Modules this user may open. Every content endpoint uses this one rule.
+
+        Others' drafts stay private, and nest-only modules stay in the nest.
+        """
+        qs = ContentModule.objects.all() if qs is None else qs
+        if user.is_admin:
+            return qs
+        own_nests = NestMembership.objects.filter(
+            user=user, status__in=("active", "inactive"),
+        ).values("nest_id")
+        shared = Q(nest__isnull=True) | Q(visibility="all_mentees") | Q(nest_id__in=own_nests)
+        readable = Q(is_published=True) & shared
+        if user.role == "eagle":
+            readable |= Q(created_by=user) | Q(nest__eagle=user)
+        return qs.filter(readable)
+
+    @staticmethod
+    def get_readable_module(user, module_id: str) -> ContentModule:
+        """One module, or 'not found': don't reveal that a private one exists."""
+        module = (
+            ContentService.readable_modules(user)
+            .select_related("nest", "quiz", *with_photo("created_by"))
+            .prefetch_related("items")
+            .filter(pk=module_id).first()
+        )
+        if module is None:
+            raise NotFound("Module not found.")
         return module
 
     @staticmethod
@@ -142,157 +190,148 @@ class ContentService:
             # Platform-wide fetch: all modules with all_mentees visibility across every nest.
             # Used by the Resource Center to show a global content library.
             qs = ContentModule.objects.all().select_related("created_by", "nest").prefetch_related("items")
+        elif user is not None and user.role == "eaglet":
+            # Every nest the mentee belongs to, plus the global modules.
+            own_nests = NestMembership.objects.filter(user=user, status="active").values("nest_id")
+            qs = ContentModule.objects.filter(Q(nest__isnull=True) | Q(nest_id__in=own_nests))
+        elif user is not None and user.is_admin:
+            # Admins look after every course, whoever made it.
+            qs = ContentModule.objects.order_by("-created_at", "id")
         else:
-            qs = ContentModule.objects.filter(nest__isnull=True).select_related("created_by").prefetch_related("items")
+            qs = ContentModule.objects.filter(nest__isnull=True)
 
-        if user is not None and not user.is_admin:
-            # Others' drafts stay private, and nest-only modules stay in the nest.
-            from apps.nests.models import NestMembership
-
-            own_nests = NestMembership.objects.filter(
-                user=user, status__in=("active", "inactive"),
-            ).values("nest_id")
-            shared = Q(nest__isnull=True) | Q(visibility="all_mentees") | Q(nest_id__in=own_nests)
-            readable = Q(is_published=True) & shared
-            if user.role == "eagle":
-                readable |= Q(created_by=user) | Q(nest__eagle=user)
-            qs = qs.filter(readable)
+        if user is not None:
+            qs = ContentService.readable_modules(user, qs)
 
         if visibility:
             qs = qs.filter(visibility=visibility)
 
-        return qs.select_related("created_by", "nest").prefetch_related("items")
+        return qs.select_related("created_by", "nest", "quiz").prefetch_related("items")
 
     # ------------------------------------------------------------------
     # Content Item CRUD
     # ------------------------------------------------------------------
 
     @staticmethod
-    def add_content_item(user, module_id: str, data: dict) -> ContentItem:
-        """Add a content item to a module (Eagle/Admin)."""
-        try:
-            module = ContentModule.objects.select_related("nest").get(pk=module_id)
-        except ContentModule.DoesNotExist:
-            raise NotFound("Module not found.")
+    def _store_item_files(data: dict, content_type: str) -> None:
+        """Upload files sent through the API and put their links in ``data``.
 
-        if user.role != 'admin' and (not module.nest or module.nest.eagle_id != user.id):
-            raise PermissionDenied("Only the Nest owner or an Admin can add content items.")
+        The website uploads straight to storage and only sends links.
+        """
+        from core.storage import get_pdf_thumbnail, get_video_thumbnail, upload_to_cloudinary, upload_validated
 
-        file = data.pop('file', None)
-        thumbnail = data.pop('thumbnail', None)
-        
+        file = data.pop("file", None)
+        thumbnail = data.pop("thumbnail", None)
         if file:
-            from core.storage import upload_to_cloudinary, get_video_thumbnail, get_pdf_thumbnail
-            content_type = data.get('content_type', 'reading')
-            file_type = 'videos' if content_type == 'video' else 'misc'
-            
-            try:
-                # Upload the main file
-                upload_result = upload_to_cloudinary(file, file_type=file_type)
-                data['file_url'] = upload_result.get('secure_url')
-                data['file_size'] = upload_result.get('bytes')
-                public_id = upload_result.get('public_id')
-
-                # Auto-generate thumbnail if not manually provided
-                if not thumbnail and public_id:
-                    if content_type == 'video':
-                        data['thumbnail_url'] = get_video_thumbnail(public_id) or data.get('thumbnail_url') or ''
-                    elif content_type == 'document' and str(file).lower().endswith('.pdf'):
-                        data['thumbnail_url'] = get_pdf_thumbnail(public_id) or data.get('thumbnail_url') or ''
-            except Exception as e:
-                logger.error(f"Failed to upload file to Cloudinary: {e}")
-                raise ValidationError({"file": "Failed to upload file. Please try again."})
-
-        # Manual thumbnail upload
+            result = upload_validated(
+                file, context="content_item" if content_type == "video" else "content_document",
+            )
+            data["file_url"] = result.get("secure_url")
+            data["file_size"] = result.get("bytes") or 0
+            public_id = result.get("public_id")
+            if public_id and not thumbnail:
+                auto = None
+                if content_type == "video":
+                    auto = get_video_thumbnail(public_id)
+                elif str(file).lower().endswith(".pdf"):
+                    auto = get_pdf_thumbnail(public_id)
+                data["thumbnail_url"] = auto or data.get("thumbnail_url") or ""
         if thumbnail:
-            from core.storage import upload_to_cloudinary
-            thumb_result = upload_to_cloudinary(thumbnail, file_type='content_images')
-            data['thumbnail_url'] = thumb_result.get('secure_url')
+            data["thumbnail_url"] = upload_to_cloudinary(
+                thumbnail, file_type="content_images",
+            ).get("secure_url")
 
-        item = ContentItem.objects.create(module=module, **data)
-        
-        # Propagate thumbnail to module if it's currently empty
+    @staticmethod
+    def _share_thumbnail(item) -> None:
+        """A module without a cover takes the picture of its first lesson that has one."""
+        module = item.module
         if not module.thumbnail_url and item.thumbnail_url:
             module.thumbnail_url = item.thumbnail_url
-            module.save(update_fields=['thumbnail_url'])
+            module.save(update_fields=["thumbnail_url"])
 
+    @staticmethod
+    def add_content_item(user, module_id: str, data: dict) -> ContentItem:
+        """Add a content item to a module (Eagle/Admin)."""
+        module = ContentService._editable_module(user, module_id)
+        ContentService._store_item_files(data, data["content_type"])
+        if not data.get("file_url"):
+            raise ValidationError({"file_url": "Add a file or a link for this lesson."})
+        if "order" not in data:  # goes last
+            last = module.items.aggregate(last=Max("order"))["last"]
+            data["order"] = 0 if last is None else last + 1
+
+        item = ContentItem.objects.create(module=module, **data)
+        ContentService._share_thumbnail(item)
         logger.info("Content item added: %s to %s", item.title, module.title)
         return item
 
     @staticmethod
-    def update_content_item(user, item_id: str, data: dict) -> ContentItem:
-        """Update a content item (module owner or admin only)."""
-        try:
-            item = ContentItem.objects.select_related("module__nest").get(pk=item_id)
-        except ContentItem.DoesNotExist:
+    def _editable_item(user, module_id: str, item_id: str) -> ContentItem:
+        module = ContentService._editable_module(user, module_id)
+        item = ContentItem.objects.filter(pk=item_id, module=module).first()
+        if item is None:
             raise NotFound("Content item not found.")
+        item.module = module
+        return item
 
-        module = item.module
-        if user.role != 'admin' and (not module.nest or module.nest.eagle_id != user.id):
-            raise PermissionDenied("Only the Nest owner or an Admin can update content items.")
-
-        file = data.pop('file', None)
-        thumbnail = data.pop('thumbnail', None)
-
-        if file:
-            from core.storage import upload_to_cloudinary, get_video_thumbnail, get_pdf_thumbnail
-            content_type = data.get('content_type', item.content_type)
-            file_type = 'videos' if content_type == 'video' else 'misc'
-            
-            try:
-                upload_result = upload_to_cloudinary(file, file_type=file_type)
-                data['file_url'] = upload_result.get('secure_url')
-                data['file_size'] = upload_result.get('bytes')
-                public_id = upload_result.get('public_id')
-
-                # Auto-generate thumbnail if not manually provided and file changed
-                if not thumbnail and public_id:
-                    if content_type == 'video':
-                        data['thumbnail_url'] = get_video_thumbnail(public_id) or data.get('thumbnail_url') or ''
-                    elif content_type == 'document' and str(file).lower().endswith('.pdf'):
-                        data['thumbnail_url'] = get_pdf_thumbnail(public_id) or data.get('thumbnail_url') or ''
-            except Exception as e:
-                logger.error(f"Failed to upload file to Cloudinary: {e}")
-                raise ValidationError({"file": "Failed to upload file. Please try again."})
-
-        # Manual thumbnail upload
-        if thumbnail:
-            from core.storage import upload_to_cloudinary
-            thumb_result = upload_to_cloudinary(thumbnail, file_type='content_images')
-            data['thumbnail_url'] = thumb_result.get('secure_url')
-
+    @staticmethod
+    def update_content_item(user, module_id: str, item_id: str, data: dict) -> ContentItem:
+        """Update a content item (module owner or admin only)."""
+        item = ContentService._editable_item(user, module_id, item_id)
+        ContentService._store_item_files(data, data.get("content_type", item.content_type))
         for field, value in data.items():
             setattr(item, field, value)
+        if not item.file_url and item.content_type != ContentItem.ContentType.QUIZ:
+            raise ValidationError({"file_url": "Add a file or a link for this lesson."})
         item.save()
-
-        # Propagate thumbnail to module if it's currently empty
-        if not module.thumbnail_url and item.thumbnail_url:
-            module.thumbnail_url = item.thumbnail_url
-            module.save(update_fields=['thumbnail_url'])
-
+        ContentService._share_thumbnail(item)
         logger.info("Content item updated: %s", item.title)
         return item
 
     @staticmethod
-    def delete_content_item(user, item_id: str) -> None:
+    @transaction.atomic
+    def delete_content_item(user, module_id: str, item_id: str) -> None:
         """Delete a content item (module owner or admin only)."""
-        try:
-            item = ContentItem.objects.select_related("module__nest").get(pk=item_id)
-        except ContentItem.DoesNotExist:
-            raise NotFound("Content item not found.")
-
-        module = item.module
-        if user.role != 'admin' and (not module.nest or module.nest.eagle_id != user.id):
-            raise PermissionDenied("Only the Nest owner or an Admin can delete content items.")
-
-        item_title = item.title
+        item = ContentService._editable_item(user, module_id, item_id)
+        module, title = item.module, item.title
         item.delete()
-        logger.info("Content item deleted: %s from %s", item_title, module.title)
+        if module.is_published and not module.items.exists():
+            module.is_published = False  # nothing left to show
+            module.save(update_fields=["is_published"])
+        logger.info("Content item deleted: %s from %s", title, module.title)
+
+    @staticmethod
+    @transaction.atomic
+    def reorder_items(user, module_id: str, item_ids: list) -> None:
+        """Put the lessons in the given order. The list must name every lesson once."""
+        module = ContentService._editable_module(user, module_id)
+        items = {str(item.id): item for item in module.items.select_for_update()}
+        if sorted(items) != sorted(str(i) for i in item_ids):
+            raise ValidationError({"items": "The lessons have changed. Reload the page and try again."})
+        for order, item_id in enumerate(item_ids):
+            items[str(item_id)].order = order
+        ContentItem.objects.bulk_update(items.values(), ["order"])
 
     @staticmethod
     def get_module_items(module_id: str):
         """Return content items in a module."""
-        return ContentItem.objects.filter(module_id=module_id).order_by("order")
+        return ContentItem.objects.filter(module_id=module_id).order_by("order", "created_at")
+
+    @staticmethod
+    def get_item_file(item, download: bool = False) -> dict:
+        """A direct link to a lesson's file.
+
+        Files in our own storage get a short-lived signed link: the PDF reader
+        cannot follow the redirect of the permanent media link to another site.
+        """
+        from core import object_storage
+
+        key = object_storage.key_from_media_url(item.file_url)
+        if not key or not object_storage.is_configured():
+            return {"url": item.file_url}
+        ending = key.rsplit(".", 1)[-1] if "." in key.rsplit("/", 1)[-1] else ""
+        name = f"{item.title}.{ending}" if ending else item.title
+        return {"url": object_storage.presigned_get(key, download_name=name, attachment=download)}
 
     # ------------------------------------------------------------------
     # Assignment CRUD
@@ -404,26 +443,8 @@ class ProgressService:
         except ContentItem.DoesNotExist:
             raise NotFound("Content item not found.")
 
-        # Access gate. Anyone allowed to *see* the content should be allowed
-        # to record progress on it. Allow when ANY of:
-        #   • module has no nest (global / Resource Center / admin-created)
-        #   • module is published with platform-wide visibility
-        #   • user owns the module (mentor authoring their own course)
-        #   • user is an active member of the module's nest
-        # The previous gate only honored the last case, which silently
-        # rejected progress on global modules — "Mark as Complete" looked
-        # broken because every PATCH 403'd.
-        module = item.module
-        nest = module.nest
-        allowed = (
-            nest is None
-            or (module.is_published and module.visibility == "all_mentees")
-            or module.created_by_id == user.id
-            or NestMembership.objects.filter(
-                nest=nest, user=user, status="active",
-            ).exists()
-        )
-        if not allowed:
+        # Whoever may open the module may record progress on it.
+        if not ContentService.readable_modules(user).filter(pk=item.module_id).exists():
             raise PermissionDenied("You don't have access to this content.")
 
         progress, created = ContentProgress.objects.get_or_create(
@@ -465,9 +486,9 @@ class ProgressService:
     @staticmethod
     def get_user_progress(user, nest_id: str = None):
         """Get a user's content progress, optionally filtered by nest."""
-        qs = ContentProgress.objects.filter(user=user).select_related(
-            "content_item__module__nest"
-        )
+        qs = ContentProgress.objects.filter(
+            user=user, content_item__module__deleted_at__isnull=True,
+        ).select_related("content_item__module__nest")
         if nest_id:
             qs = qs.filter(content_item__module__nest_id=nest_id)
         return qs
@@ -623,10 +644,13 @@ class ProgressService:
     @staticmethod
     def check_module_completion(user, module) -> bool:
         """
-        Awards module_complete points if ALL required items are ≥50% done
+        Awards module_complete points if ALL required items are completed
         AND the module quiz (if any) has been passed. Idempotent via source_id.
         """
-        if not ProgressService.check_resource_gate(user, module):
+        if (
+            not ProgressService.check_resource_gate(user, module)
+            or ProgressService.get_module_completion_percentage(user, module.id) < 100.0
+        ):
             return False
 
         # If a quiz exists, it must have been passed
@@ -641,6 +665,8 @@ class ProgressService:
             activity_type="module_complete",
             source_id=str(module.id),
             nest=module.nest,
+            description=f"Module completed: {module.title}",
+            override_points=module.points_value or None,
         )
         return True
 
@@ -708,6 +734,17 @@ class ProgressService:
             ).values_list("assignment__module_id", flat=True).distinct()
         }
 
+        # 7. Lessons finished, and required lessons at least halfway (opens the quiz)
+        counts = {
+            str(row["content_item__module_id"]): row
+            for row in ContentProgress.objects.filter(
+                user=user, content_item__module_id__in=module_ids,
+            ).values("content_item__module_id").annotate(
+                done=Count("id", filter=Q(status="completed")),
+                halfway=Count("id", filter=Q(content_item__is_required=True, progress_percentage__gte=50)),
+            )
+        }
+
         results = {}
         for mid in module_ids:
             total_req = required_map.get(mid, 0)
@@ -747,7 +784,9 @@ class ProgressService:
                 
             results[mid] = {
                 "progress_percentage": percentage,
-                "status": status
+                "status": status,
+                "lessons_done": counts.get(mid, {}).get("done", 0),
+                "quiz_open": counts.get(mid, {}).get("halfway", 0) >= total_req,
             }
             
         return results
@@ -874,8 +913,7 @@ class ProgressService:
         ).select_related(
             "assignment__nest",
             "assignment__module__nest",
-            "user",
-            "graded_by",
+            *with_photo("user", "graded_by"),
         ).distinct()
 
         if nest_id:
@@ -985,6 +1023,13 @@ class ModuleQuizService:
         )
 
         if passed:
+            from apps.points.services import PointService
+            if quiz.points_value and user.role == "eaglet":
+                PointService.award_points(
+                    user=user, activity_type="quiz_passed", source_id=str(quiz.module_id),
+                    nest=quiz.module.nest, description=f"Quiz passed: {quiz.title}",
+                    override_points=quiz.points_value,
+                )
             ProgressService.check_module_completion(user, quiz.module)
 
         logger.info(

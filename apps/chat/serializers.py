@@ -64,7 +64,11 @@ class ConversationSerializer(serializers.ModelSerializer):
         ]
 
     def get_last_message(self, obj):
-        msg = obj.messages.order_by("-created_at").first()
+        # The list view has already fetched these (ChatService.get_user_conversations).
+        if hasattr(obj, "newest_message"):
+            msg = obj.newest_message
+        else:
+            msg = obj.messages.order_by("-created_at").first()
         if not msg:
             return None
         return {
@@ -75,6 +79,8 @@ class ConversationSerializer(serializers.ModelSerializer):
         }
 
     def get_unread_count(self, obj):
+        if hasattr(obj, "unread_total"):
+            return obj.unread_total
         request = self.context.get("request")
         if not request:
             return 0

@@ -12,6 +12,8 @@ from django.db import transaction
 from django.db.models import Count, F, Q
 from rest_framework.exceptions import NotFound, ValidationError
 
+from apps.users.constants import with_photo
+
 from .models import Nest, NestMembership
 from .models_activity import NestActivity
 
@@ -59,7 +61,7 @@ class NestAdminService:
         # model @property). Excludes the eagle's own owner-membership to match
         # the "8/10 eaglets" count the mentor sees on their own nest surface
         # (same predicate as views._annotate_nest_counts).
-        qs = qs.select_related("eagle").annotate(
+        qs = qs.select_related(*with_photo("eagle")).annotate(
             annotated_member_count=Count(
                 "memberships",
                 filter=Q(memberships__status="active") & ~Q(memberships__user=F("eagle")),
@@ -88,7 +90,7 @@ class NestAdminService:
             # Re-derive from all_objects but keep the same annotation.
             qs = (
                 Nest.all_objects.filter(Q(is_active=False) | Q(deleted_at__isnull=False))
-                .select_related("eagle")
+                .select_related(*with_photo("eagle"))
                 .annotate(
                     annotated_member_count=Count(
                         "memberships",

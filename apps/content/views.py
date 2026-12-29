@@ -5,6 +5,7 @@ API endpoints for learning content management, progress tracking,
 and assignment submission/grading.
 """
 
+from django.db.models import OuterRef, Subquery
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -16,6 +17,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from apps.nests.permissions import HasActiveProgram
 from core.pagination import StandardResultsSetPagination
 
+from .models import ContentProgress
 from .serializers import (
     ContentModuleListSerializer,
     ContentModuleDetailSerializer,
@@ -75,9 +77,11 @@ class ContentModuleViewSet(ViewSet):
             progress_map = ProgressService.get_bulk_module_progress(request.user, module_ids)
             
             for module_data in data:
-                stats = progress_map.get(module_data["id"], {"progress_percentage": 0, "status": "not_started"})
+                stats = progress_map[module_data["id"]]
                 module_data["progress"] = stats["progress_percentage"]
                 module_data["status"] = stats["status"]
+                module_data["lessons_done"] = stats["lessons_done"]
+                module_data["resource_gate_cleared"] = stats["quiz_open"]
 
         return paginator.get_paginated_response(data)
 
@@ -100,87 +104,64 @@ class ContentModuleViewSet(ViewSet):
         )
 
     def retrieve(self, request, pk=None):
-        """Get module details with items — scoped to the requester's access.
+        """One module with its lessons, the caller's progress on each, and its quiz."""
+        module = ContentService.get_readable_module(request.user, pk)
+        data = ContentModuleDetailSerializer(module).data
+        data["can_edit"] = ContentService.can_edit(request.user, module)
 
-        Access rules:
-          - Admin / superuser: any module.
-          - Module author (created_by): always (drafts visible to creator).
-          - Mentor who owns the nest: always.
-          - Nest member: only if the module is published.
-          - Anyone else: 404 (avoid leaking module existence).
-        """
-        from .models import ContentModule
-        from apps.nests.models import NestMembership
+        progress = {
+            str(row.content_item_id): row
+            for row in ContentProgress.objects.filter(user=request.user, content_item__module=module)
+        }
+        for item in data["items"]:
+            row = progress.get(item["id"])
+            item["progress"] = {
+                "status": row.status if row else "not_started",
+                "percentage": row.progress_percentage if row else 0,
+                "seconds": row.watch_duration_seconds if row else 0,
+            }
 
-        try:
-            module = ContentModule.objects.select_related(
-                "created_by", "nest"
-            ).prefetch_related("items").get(pk=pk)
-        except ContentModule.DoesNotExist:
-            return Response(
-                {"success": False, "error": {"message": "Module not found."}},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        user = request.user
-        is_admin = user.is_admin or user.is_superuser
-        is_author = module.created_by_id == user.id
-        is_nest_owner = module.nest_id and module.nest.eagle_id == user.id
-        is_nest_member = (
-            module.nest_id
-            and NestMembership.objects.filter(
-                user=user, nest_id=module.nest_id, status="active",
-            ).exists()
-        )
-
-        if is_admin or is_author or is_nest_owner:
-            pass  # full access including drafts
-        elif is_nest_member and module.is_published:
-            pass  # published modules visible to members
-        else:
-            return Response(
-                {"success": False, "error": {"message": "Module not found."}},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        return Response(
-            {"success": True, "data": ContentModuleDetailSerializer(module).data}
-        )
+        quiz = getattr(module, "quiz", None)
+        data["quiz"] = None
+        if quiz:
+            attempts = list(quiz.attempts.filter(user=request.user))
+            data["quiz"] = {
+                "title": quiz.title,
+                "question_count": quiz.questions.count(),
+                "pass_score": quiz.pass_score,
+                "points_value": quiz.points_value,
+                "attempts_left": max(quiz.max_attempts - len(attempts), 0),
+                "passed": any(attempt.passed for attempt in attempts),
+                "open": ProgressService.check_resource_gate(request.user, module),
+            }
+        return Response({"success": True, "data": data})
 
     def partial_update(self, request, pk=None):
         """Update a content module."""
         serializer = ContentModuleCreateSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        try:
-            module = ContentService.update_module(
-                user=request.user, module_id=pk, data=serializer.validated_data
-            )
-            return Response({
-                "success": True, 
-                "data": ContentModuleDetailSerializer(module).data
-            })
-        except (NotFound, PermissionDenied, ValidationError) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_403_FORBIDDEN if isinstance(e, PermissionDenied) else status.HTTP_404_NOT_FOUND)
+        module = ContentService.update_module(request.user, pk, serializer.validated_data)
+        return Response({"success": True, "data": ContentModuleDetailSerializer(module).data})
 
     def destroy(self, request, pk=None):
         """Delete a content module."""
-        try:
-            ContentService.delete_module(user=request.user, module_id=pk)
-            return Response(status=status.HTTP_204_NO_CONTENT)
-        except (NotFound, PermissionDenied) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_403_FORBIDDEN if isinstance(e, PermissionDenied) else status.HTTP_404_NOT_FOUND)
+        ContentService.delete_module(request.user, pk)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=["post"])
     def publish(self, request, pk=None):
         """Publish a module."""
-        try:
-            module = ContentService.publish_module(request.user, pk)
-            return Response({
-                "success": True, 
-                "data": ContentModuleDetailSerializer(module).data
-            })
-        except (NotFound, PermissionDenied, ValidationError) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        module = ContentService.publish_module(request.user, pk)
+        return Response({"success": True, "data": ContentModuleDetailSerializer(module).data})
+
+    @action(detail=True, methods=["post"])
+    def reorder(self, request, pk=None):
+        """Put the lessons in a new order: {"items": [id, id, ...]}."""
+        item_ids = request.data.get("items")
+        if not isinstance(item_ids, list):
+            raise ValidationError({"items": "Send the list of lesson ids in the new order."})
+        ContentService.reorder_items(request.user, pk, item_ids)
+        return Response({"success": True})
 
 
 class ContentItemViewSet(ViewSet):
@@ -191,59 +172,28 @@ class ContentItemViewSet(ViewSet):
     permission_classes = [IsAuthenticated, HasActiveProgram]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
-    def _check_module_access(self, user, module_pk):
-        """Verify user has access to the module's nest."""
-        from .models import ContentModule
-        from apps.nests.models import NestMembership
-        try:
-            module = ContentModule.objects.select_related("nest").get(pk=module_pk)
-        except ContentModule.DoesNotExist:
-            return None, Response(
-                {"success": False, "error": {"message": "Module not found."}},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-        # Admin always has access
-        if user.role == "admin":
-            return module, None
-        # No nest = global module, always accessible
-        if not module.nest:
-            return module, None
-        # Nest owner always has access to their own modules
-        if module.nest.eagle_id == user.id:
-            return module, None
-        # Platform-wide published modules (Resource Center) are accessible to all authenticated users
-        if module.is_published and module.visibility == "all_mentees":
-            return module, None
-        # Nest members can access nest-scoped modules
-        if NestMembership.objects.filter(nest=module.nest, user=user, status="active").exists():
-            return module, None
-        return None, Response(
-            {"success": False, "error": {"message": "You don't have access to this module."}},
-            status=status.HTTP_403_FORBIDDEN,
-        )
+    def _get_item(self, request, module_pk, pk):
+        module = ContentService.get_readable_module(request.user, module_pk)
+        item = module.items.filter(pk=pk).first()
+        if item is None:
+            raise NotFound("Content item not found.")
+        return item
 
     def list(self, request, module_pk=None):
         """List items in a module."""
-        _, error = self._check_module_access(request.user, module_pk)
-        if error: return error
-        items = ContentService.get_module_items(module_pk)
-        serializer = ContentItemSerializer(items, many=True)
-        return Response({"success": True, "data": serializer.data})
+        module = ContentService.get_readable_module(request.user, module_pk)
+        return Response({"success": True, "data": ContentItemSerializer(module.items.all(), many=True).data})
 
     def retrieve(self, request, module_pk=None, pk=None):
         """Get a single content item."""
-        _, error = self._check_module_access(request.user, module_pk)
-        if error:
-            return error
-        from .models import ContentItem
-        try:
-            item = ContentItem.objects.get(pk=pk, module_id=module_pk)
-        except ContentItem.DoesNotExist:
-            return Response(
-                {"success": False, "error": {"message": "Content item not found."}},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        item = self._get_item(request, module_pk, pk)
         return Response({"success": True, "data": ContentItemSerializer(item).data})
+
+    def file(self, request, module_pk=None, pk=None):
+        """A direct link to the lesson's file; ?download=1 makes the browser save it."""
+        item = self._get_item(request, module_pk, pk)
+        link = ContentService.get_item_file(item, download=request.query_params.get("download") == "1")
+        return Response({"success": True, "data": link})
 
     def create(self, request, module_pk=None):
         """Add a content item."""
@@ -259,19 +209,13 @@ class ContentItemViewSet(ViewSet):
         """Update a content item."""
         serializer = ContentItemCreateSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        try:
-            item = ContentService.update_content_item(user=request.user, item_id=pk, data=serializer.validated_data)
-            return Response({"success": True, "data": ContentItemSerializer(item).data})
-        except (NotFound, PermissionDenied, ValidationError) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        item = ContentService.update_content_item(request.user, module_pk, pk, serializer.validated_data)
+        return Response({"success": True, "data": ContentItemSerializer(item).data})
 
     def destroy(self, request, module_pk=None, pk=None):
         """Delete a content item."""
-        try:
-            ContentService.delete_content_item(user=request.user, item_id=pk)
-            return Response(status=status.HTTP_204_NO_CONTENT)
-        except (NotFound, PermissionDenied) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_403_FORBIDDEN if isinstance(e, PermissionDenied) else status.HTTP_404_NOT_FOUND)
+        ContentService.delete_content_item(request.user, module_pk, pk)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class AssignmentViewSet(ViewSet):
@@ -291,7 +235,14 @@ class AssignmentViewSet(ViewSet):
           ?my_assignments=true   — eaglet shortcut: all standalone assignments
                                    across every nest the current user belongs to
         """
-        from .models import Assignment
+        from .models import Assignment, AssignmentSubmission
+        # Everything AssignmentSerializer shows, without a query per assignment.
+        assignments = Assignment.objects.select_related("nest").annotate(
+            my_latest_status=Subquery(
+                AssignmentSubmission.objects.filter(assignment=OuterRef("pk"), user=request.user)
+                .order_by("-submitted_at").values("status")[:1]
+            )
+        )
         nest_id = request.query_params.get("nest")
         module_id = request.query_params.get("module")
         assignment_type = request.query_params.get("assignment_type")
@@ -302,7 +253,7 @@ class AssignmentViewSet(ViewSet):
             nest_ids = NestMembership.objects.filter(
                 user=request.user, status="active"
             ).values_list("nest_id", flat=True)
-            qs = Assignment.objects.filter(
+            qs = assignments.filter(
                 nest_id__in=nest_ids,
                 assignment_type="standalone",
             ).order_by("-created_at")
@@ -318,7 +269,7 @@ class AssignmentViewSet(ViewSet):
         # Scope by user's accessible nests so the endpoint can't enumerate
         # assignments outside their context. Admins see all.
         user = request.user
-        qs = Assignment.objects.all()
+        qs = assignments
         if not (user.is_admin or user.is_superuser):
             from apps.nests.models import Nest, NestMembership
             owned_nest_ids = list(
@@ -534,17 +485,25 @@ class ModuleQuizViewSet(ViewSet):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def _get_module(self, module_pk):
-        from .models import ContentModule
-        try:
-            return ContentModule.objects.select_related("nest").get(pk=module_pk)
-        except ContentModule.DoesNotExist:
-            raise NotFound("Module not found.")
+        return ContentService.get_readable_module(self.request.user, module_pk)
+
+    def _check_owner(self, module):
+        if not ContentService.can_edit(self.request.user, module):
+            raise PermissionDenied("Only the module's owner can manage this quiz.")
+
+    def destroy(self, request, module_pk=None):
+        """Remove the quiz (and the attempts at it)."""
+        module = self._get_module(module_pk)
+        self._check_owner(module)
+        if not hasattr(module, "quiz"):
+            raise NotFound("This module has no quiz.")
+        module.quiz.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     def retrieve(self, request, module_pk=None):
         """Get the quiz for a module."""
         module = self._get_module(module_pk)
-        is_eagle = request.user.role in ("eagle", "admin")
-        if is_eagle and (module.nest is None or module.nest.eagle_id == request.user.id or request.user.role == "admin"):
+        if ContentService.can_edit(request.user, module):  # with the answers
             quiz = ModuleQuizService.get_quiz_for_eagle(module_pk)
             return Response({"success": True, "data": ModuleAssignmentEagleSerializer(quiz).data})
         quiz, attempts_used = ModuleQuizService.get_quiz_for_eaglet(module_pk, request.user)
@@ -556,12 +515,7 @@ class ModuleQuizViewSet(ViewSet):
     def create(self, request, module_pk=None):
         """Eagle creates or replaces the quiz for a module."""
         module = self._get_module(module_pk)
-        if request.user.role not in ("eagle", "admin"):
-            raise PermissionDenied("Only Eagles can create quizzes.")
-        # Shared modules have no nest, so the person who created the module owns its quiz.
-        owner_id = module.nest.eagle_id if module.nest else module.created_by_id
-        if owner_id != request.user.id and not request.user.is_admin:
-            raise PermissionDenied("Only the module's owner can manage this quiz.")
+        self._check_owner(module)
 
         serializer = ModuleQuizCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -575,6 +529,7 @@ class ModuleQuizViewSet(ViewSet):
     def attempt(self, request, module_pk=None):
         """Eaglet submits a quiz attempt."""
         from .models import ModuleAssignment
+        self._get_module(module_pk)
         try:
             quiz = ModuleAssignment.objects.get(module_id=module_pk)
         except ModuleAssignment.DoesNotExist:
@@ -590,6 +545,7 @@ class ModuleQuizViewSet(ViewSet):
     def attempts(self, request, module_pk=None):
         """Get current user's attempt history for this module's quiz."""
         from .models import ModuleAssignment, ModuleAssignmentAttempt
+        self._get_module(module_pk)
         try:
             quiz = ModuleAssignment.objects.get(module_id=module_pk)
         except ModuleAssignment.DoesNotExist:

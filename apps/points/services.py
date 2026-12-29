@@ -6,6 +6,7 @@ leaderboard calculations, badge checking, and streak tracking.
 """
 
 import logging
+from bisect import bisect_right
 from datetime import timedelta
 
 from django.core.cache import cache
@@ -272,14 +273,29 @@ class PointService:
         )
         if user_total == 0:
             return 0
-        above = (
-            PointTransaction.objects.filter(user__role="eaglet")
-            .values("user")
-            .annotate(total=Sum("points"))
-            .filter(total__gt=user_total)
-            .count()
-        )
-        return above + 1
+        totals = PointService._eaglet_totals()
+        return len(totals) - bisect_right(totals, user_total) + 1
+
+    TOTALS_CACHE_KEY = "points_eaglet_totals"
+    TOTALS_CACHE_TTL = 60  # seconds
+
+    @staticmethod
+    def _eaglet_totals() -> list:
+        """Every eaglet's total, lowest first.
+
+        Adding these up reads the whole ledger, so everyone shares one result.
+        A rank can therefore lag behind other people's new points by a minute;
+        the user's own total is always current.
+        """
+        totals = cache.get(PointService.TOTALS_CACHE_KEY)
+        if totals is None:
+            totals = sorted(
+                PointTransaction.objects.filter(user__role="eaglet")
+                .order_by().values("user").annotate(total=Sum("points"))
+                .values_list("total", flat=True)
+            )
+            cache.set(PointService.TOTALS_CACHE_KEY, totals, PointService.TOTALS_CACHE_TTL)
+        return totals
 
     @staticmethod
     def get_user_points_breakdown(user) -> dict:
@@ -316,19 +332,30 @@ class PointService:
         elif period == "week":
             qs = qs.filter(created_at__gte=timezone.now() - timedelta(days=7))
 
-        return (
-            # Phase 32-01: avatar source columns are selected here so the leaderboard
-            # can render real photos. This is a .values() aggregate (dicts, not model
-            # instances), so User.avatar_url can't be called — the serializer resolves
-            # the same precedence from these columns instead.
-            qs.values(
-                "user__id", "user__first_name", "user__last_name", "user__role",
-                "user__avatar", "user__profile_picture_url",
-            )
+        # Add up by user id alone and fetch names for the 50 winners afterwards.
+        # Grouping by the names and photo links as well made the database carry
+        # them through the whole ledger.
+        top = list(
+            qs.order_by().values("user_id")
             .annotate(total_points=Sum("points"))
             .filter(total_points__gt=0)
-            .order_by("-total_points")[:50]
+            .order_by("-total_points", "user_id")[:50]
         )
+        # Phase 32-01: the photo columns are included so the leaderboard can render
+        # real photos. These are dicts, not model instances, so the serializer
+        # resolves User.avatar_url's precedence from the columns instead.
+        columns = ("id", "first_name", "last_name", "role", "avatar", "profile_picture_url")
+        people = {
+            person["id"]: person
+            for person in User.objects.filter(id__in=[row["user_id"] for row in top]).values(*columns)
+        }
+        return [
+            {
+                **{f"user__{column}": people[row["user_id"]][column] for column in columns},
+                "total_points": row["total_points"],
+            }
+            for row in top if row["user_id"] in people
+        ]
 
     # ------------------------------------------------------------------
     # Badges
@@ -338,7 +365,7 @@ class PointService:
     def _build_badge_stats(user) -> dict:
         """
         Build a dict mapping each CriteriaType to the user's current stat value.
-        Shared by check_and_award_badges() and get_badge_progress().
+        Shared by check_and_award_badges() and BadgeSerializer (progress bars).
         """
         from apps.content.models import ContentProgress, AssignmentSubmission
 
@@ -461,12 +488,8 @@ class PointService:
 
     @staticmethod
     def get_badge_progress(user, badge) -> int:
-        """
-        Return the user's current stat value for a given badge's criteria type.
-        Used to render progress bars on locked badges in the frontend.
-        """
-        stats = PointService._build_badge_stats(user)
-        return stats.get(badge.criteria_type, 0)
+        """The user's current value for one badge (for a list, build the stats once)."""
+        return PointService._build_badge_stats(user).get(badge.criteria_type, 0)
 
     @staticmethod
     def get_user_streak(user) -> int:

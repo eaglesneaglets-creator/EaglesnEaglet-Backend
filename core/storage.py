@@ -16,6 +16,7 @@ from django.conf import settings
 from rest_framework.exceptions import ValidationError as DRFValidationError
 
 from . import object_storage
+from .db import release_shared_connection
 
 #: Kept under its historical name; it now routes to the S3 bucket when one is
 #: configured. ``upload_media`` is the neutral alias for new code.
@@ -69,6 +70,17 @@ UPLOAD_CONTEXTS = {
         'max_bytes': 500 * 1024 * 1024,   # 500 MB — videos
         'allowed_mime': {
             'video/mp4', 'video/quicktime', 'video/webm', 'video/x-matroska',
+            'application/pdf',
+            'application/msword',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'application/vnd.ms-powerpoint',
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        },
+    },
+    'content_document': {
+        'folder': 'misc',
+        'max_bytes': 50 * 1024 * 1024,
+        'allowed_mime': {
             'application/pdf',
             'application/msword',
             'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -172,7 +184,12 @@ def _matches_declared_file_type(file, mime: str) -> bool:
         'video/mp4': lambda h: len(h) >= 12 and h[4:8] == b'ftyp',
         'video/quicktime': lambda h: len(h) >= 12 and h[4:8] == b'ftyp',
         'video/webm': lambda h: h.startswith(b'\x1aE\xdf\xa3'),
+        'video/x-matroska': lambda h: h.startswith(b'\x1aE\xdf\xa3'),
         'application/msword': lambda h: h.startswith(b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'),
+        'application/vnd.ms-powerpoint': lambda h: h.startswith(b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'),
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation': (
+            lambda h: h.startswith(b'PK\x03\x04')
+        ),
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document': (
             lambda h: h.startswith(b'PK\x03\x04')
         ),
@@ -212,7 +229,7 @@ def upload_validated(file, *, context: str, **kwargs):
             ),
         })
 
-    if context == 'nest_media' and not _matches_declared_file_type(file, mime):
+    if context in ('nest_media', 'content_item', 'content_document') and not _matches_declared_file_type(file, mime):
         raise DRFValidationError({
             'file': 'File contents do not match the declared file type.',
         })
@@ -237,6 +254,7 @@ def upload_to_cloudinary(file, file_type: str, **kwargs):
     maps to the bucket's private/ prefix.
     """
     folder = get_folder(file_type)
+    release_shared_connection()
 
     if object_storage.is_enabled():
         try:

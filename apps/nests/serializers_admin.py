@@ -7,6 +7,7 @@ which expose more (all-nests, derived status, activity) — stay isolated.
 
 from rest_framework import serializers
 
+from apps.users.constants import with_photo
 from apps.users.models import User
 
 from .models import Nest, NestMembership
@@ -104,7 +105,7 @@ class AdminNestDetailSerializer(AdminNestListSerializer):
     def get_members(self, obj):
         qs = obj.memberships.filter(
             status=NestMembership.Status.ACTIVE
-        ).select_related("user")
+        ).select_related(*with_photo("user"))
         return AdminMembershipSerializer(qs, many=True).data
 
     def get_shared_content(self, obj):
@@ -115,7 +116,7 @@ class AdminNestDetailSerializer(AdminNestListSerializer):
         return AdminSharedContentSerializer(items, many=True).data
 
     def get_recent_activity(self, obj):
-        qs = obj.activities.select_related("actor")[:10]
+        qs = obj.activities.select_related(*with_photo("actor"))[:10]
         return NestActivitySerializer(qs, many=True).data
 
 

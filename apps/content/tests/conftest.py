@@ -71,6 +71,8 @@ def content_module_factory(db):
             nest=nest,
             created_by=created_by,
             points_value=kwargs.get("points_value", 100),
+            is_published=kwargs.get("is_published", True),
+            visibility=kwargs.get("visibility", "nest_only"),
         )
     return _factory
 

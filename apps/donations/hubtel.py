@@ -17,6 +17,8 @@ import requests
 from django.conf import settings
 from rest_framework.exceptions import ValidationError
 
+from core.db import release_shared_connection
+
 logger = logging.getLogger(__name__)
 
 
@@ -130,6 +132,7 @@ class HubtelClient:
 
         logger.info("Hubtel initiating payment to URL: %s with channel: %s", url, detected_channel)
 
+        release_shared_connection()
         try:
             resp = requests.post(
                 url,
@@ -170,6 +173,7 @@ class HubtelClient:
         """
         account = settings.HUBTEL_POS_SALES_ID
         url = f"{cls.STATUS_URL.format(account=account)}?clientReference={client_reference}"
+        release_shared_connection()
         try:
             resp = requests.get(url, headers=cls._auth_header(), timeout=15)
             resp.raise_for_status()

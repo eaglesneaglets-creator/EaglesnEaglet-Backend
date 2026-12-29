@@ -9,8 +9,12 @@ import logging
 import uuid
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q, Subquery
+from django.db.models.functions import Coalesce
 from rest_framework.exceptions import PermissionDenied, ValidationError
+
+from apps.users.constants import with_photo
+from apps.users.models import User
 
 from .models import Conversation, Message, MessageRead
 
@@ -74,14 +78,36 @@ class ChatService:
 
     @staticmethod
     def get_user_conversations(user):
-        """Return all conversations the user is a participant in, newest first."""
-        return (
+        """Return the user's conversations, newest first.
+
+        Each one carries ``newest_message`` and ``unread_total`` for the
+        serializer, so a long list takes the same few queries as a short one.
+        """
+        messages = Message.objects.filter(conversation=OuterRef("pk"))
+        unread = messages.exclude(sender=user).exclude(
+            Exists(MessageRead.objects.filter(user=user, message=OuterRef("pk")))
+        )
+        conversations = list(
             Conversation.objects
             .filter(participants=user, is_active=True)
-            .prefetch_related("participants")
+            .prefetch_related(
+                Prefetch("participants", queryset=User.objects.select_related(*with_photo()))
+            )
             .select_related("nest")
+            .annotate(
+                newest_message_id=Subquery(messages.order_by("-created_at").values("pk")[:1]),
+                unread_total=Coalesce(Subquery(
+                    unread.order_by().values("conversation").annotate(n=Count("pk")).values("n")
+                ), 0),
+            )
             .order_by("-updated_at")
         )
+        newest = Message.objects.in_bulk(
+            [c.newest_message_id for c in conversations if c.newest_message_id]
+        )
+        for conversation in conversations:
+            conversation.newest_message = newest.get(conversation.newest_message_id)
+        return conversations
 
     @staticmethod
     @transaction.atomic
@@ -132,7 +158,7 @@ class ChatService:
             except Message.DoesNotExist:
                 pass
 
-        newest_first = qs.select_related("sender").order_by("-created_at", "-id")[:limit]
+        newest_first = qs.select_related(*with_photo("sender")).order_by("-created_at", "-id")[:limit]
         return list(reversed(newest_first))
 
     @staticmethod
@@ -180,11 +206,11 @@ class ChatService:
         - Eagle  → eaglets who are active members of this eagle's nests
         - Eaglet → nest eagles (mentors), admins, and peers in shared nests
         """
-        from apps.users.models import User
         from apps.nests.models import Nest, NestMembership
 
+        people = User.objects.filter(is_active=True).select_related(*with_photo())
         if user.role == "admin":
-            return User.objects.exclude(id=user.id).filter(is_active=True)
+            return people.exclude(id=user.id)
 
         if user.role == "eagle":
             nest_ids = Nest.objects.filter(
@@ -195,7 +221,7 @@ class ChatService:
                 .exclude(user=user)
                 .values_list("user_id", flat=True)
             )
-            return User.objects.filter(id__in=eaglet_ids, is_active=True)
+            return people.filter(id__in=eaglet_ids)
 
         # Eaglet
         my_nest_ids = NestMembership.objects.filter(
@@ -213,4 +239,4 @@ class ChatService:
             role="admin", is_active=True
         ).values_list("id", flat=True)
         all_ids = set(eagle_ids) | set(peer_ids) | set(admin_ids)
-        return User.objects.filter(id__in=all_ids, is_active=True)
+        return people.filter(id__in=all_ids)

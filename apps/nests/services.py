@@ -10,7 +10,8 @@ from datetime import timedelta
 from typing import Optional
 
 from django.db import transaction
-from django.db.models import Exists, F, OuterRef, Prefetch, Q
+from django.db.models import Exists, F, OuterRef, Prefetch, Q, Subquery, Sum
+from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import (
@@ -18,6 +19,8 @@ from rest_framework.exceptions import (
     PermissionDenied,
     ValidationError,
 )
+
+from apps.users.constants import with_photo
 
 from .models import (
     Nest,
@@ -80,7 +83,7 @@ class NestService:
     def get_eagle_nests(eagle):
         """Return all Nests owned by an Eagle."""
         # eagle__mentor_kyc joined so NestListSerializer.mentor_profile is N+1-free.
-        return Nest.objects.filter(eagle=eagle).select_related("eagle", "eagle__mentor_kyc")
+        return Nest.objects.filter(eagle=eagle).select_related(*with_photo("eagle"))
 
     @staticmethod
     def get_public_nests():
@@ -88,7 +91,7 @@ class NestService:
         return (
             Nest.objects.filter(is_active=True, privacy=Nest.Privacy.PUBLIC)
             # eagle__mentor_kyc joined for the mentor_profile embed (Phase 28-01).
-            .select_related("eagle", "eagle__mentor_kyc")
+            .select_related(*with_photo("eagle"))
         )
 
     @staticmethod
@@ -97,7 +100,7 @@ class NestService:
         return Nest.objects.filter(
             memberships__user=eaglet,
             memberships__status="active",
-        ).select_related("eagle")
+        ).select_related(*with_photo("eagle"))
 
 
 # ---------------------------------------------------------------------------
@@ -231,22 +234,38 @@ class MembershipService:
     @staticmethod
     def get_nest_members(nest_id: str, status: Optional[str] = "active"):
         """Return members of a Nest, optionally filtered by status. Excludes the nest owner."""
+        from apps.content.models import ContentProgress
+        from apps.points.models import PointTransaction
+
         qs = (
             NestMembership.objects
             .filter(nest_id=nest_id)
             .exclude(user=F('nest__eagle'))
-            .select_related("user", "nest")
+            .select_related("nest", *with_photo("user"))
+            # What MembershipSerializer shows per member, in the same query.
+            .annotate(
+                member_points=Coalesce(Subquery(
+                    PointTransaction.objects.filter(user=OuterRef("user"))
+                    .order_by().values("user").annotate(total=Sum("points")).values("total")
+                ), 0),
+                latest_module=Subquery(
+                    ContentProgress.objects.filter(
+                        user=OuterRef("user"), content_item__module__nest=OuterRef("nest"),
+                    )
+                    .order_by("-updated_at").values("content_item__module__title")[:1]
+                ),
+            )
         )
         if status:
             qs = qs.filter(status=status)
-        return qs
+        return qs.order_by("joined_at", "id")  # pages need a fixed order
 
     @staticmethod
     def get_pending_requests(nest_id: str):
         """Return pending mentorship requests for a Nest."""
         return (
             MentorshipRequest.objects.filter(nest_id=nest_id, status="pending")
-            .select_related("eaglet")
+            .select_related(*with_photo("eaglet"))
         )
 
     @staticmethod
@@ -254,7 +273,7 @@ class MembershipService:
         """Return all mentorship requests made by an Eaglet."""
         return (
             MentorshipRequest.objects.filter(eaglet=eaglet)
-            .select_related("nest", "nest__eagle")
+            .select_related("nest", *with_photo("nest__eagle"))
             .order_by("-created_at")
         )
 
@@ -320,8 +339,20 @@ class CommunityService:
         """
         qs = (
             NestPost.objects.filter(nest_id=nest_id)
-            .select_related("author")
-            .prefetch_related("comments__author")
+            .select_related(*with_photo("author"))
+            .prefetch_related(Prefetch(
+                "comments",
+                queryset=(
+                    NestPostComment.objects.filter(parent=None)
+                    .select_related(*with_photo("author"))
+                    .prefetch_related(Prefetch(
+                        "replies",
+                        queryset=NestPostComment.objects.select_related(*with_photo("author")).order_by("created_at"),
+                    ))
+                    .order_by("created_at")
+                ),
+                to_attr="top_level_comments",
+            ))
         )
         if search:
             qs = qs.filter(
@@ -388,11 +419,11 @@ class CommunityService:
             qs = qs.filter(post__nest_id=nest_id)
         return (
             qs
-            .select_related("author")
+            .select_related(*with_photo("author"))
             .prefetch_related(
                 Prefetch(
                     "replies",
-                    queryset=NestPostComment.objects.select_related("author").order_by(
+                    queryset=NestPostComment.objects.select_related(*with_photo("author")).order_by(
                         "created_at"
                     ),
                 )
@@ -524,7 +555,7 @@ class CommunityService:
                 nest_id=nest_id,
                 event_date__gte=timezone.now() - CommunityService.ATTENDANCE_CLOSES,
             )
-            .select_related("created_by")
+            .select_related(*with_photo("created_by"))
             .annotate(attended_by_me=Exists(
                 EventAttendance.objects.filter(event=OuterRef("pk"), user=user)
             ))

@@ -66,7 +66,15 @@ _database_url = config('DATABASE_URL', default=None)
 #
 # 0 = close after each request. Raise this ONLY when a real pooler (pgBouncer)
 # sits in front of Postgres; then the pooler, not Django, owns connection reuse.
-_CONN_MAX_AGE = config('DB_CONN_MAX_AGE', default=0, cast=int)
+#
+# DB_POOL_MAX > 0 shares that many connections between all requests of this
+# process. Without it every request in progress opens its own, and about 100
+# at once exhaust Postgres. A request waits up to 30 s for a free connection.
+# start.sh turns it on for the web server only: a pool must not be carried into
+# the Celery worker's child processes.
+_DB_POOL_MAX = config('DB_POOL_MAX', default=0, cast=int)
+# Django does not allow persistent connections together with a pool.
+_CONN_MAX_AGE = 0 if _DB_POOL_MAX else config('DB_CONN_MAX_AGE', default=0, cast=int)
 
 if _database_url:
     DATABASES = {
@@ -97,6 +105,13 @@ else:
                 'options': '-c statement_timeout=30000',
             },
         }
+    }
+
+if _DB_POOL_MAX:
+    DATABASES['default']['OPTIONS']['pool'] = {
+        'min_size': min(2, _DB_POOL_MAX),
+        'max_size': _DB_POOL_MAX,
+        'timeout': 30,
     }
 
 # Database connection pooling with pgBouncer (if using)

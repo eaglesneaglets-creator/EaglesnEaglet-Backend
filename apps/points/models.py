@@ -29,6 +29,7 @@ class PointConfiguration(TimestampMixin, models.Model):
         ("assignment_submit", "Assignment Submitted"),
         ("assignment_graded", "Assignment Graded"),
         ("module_complete", "Module Completed"),
+        ("quiz_passed", "Quiz Passed"),
         ("check_in", "Daily Check-In"),
         ("post_created", "Post Created"),
         ("resource_shared", "Resource Shared"),

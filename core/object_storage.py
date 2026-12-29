@@ -22,6 +22,7 @@ import io
 import mimetypes
 import os
 import re
+import threading
 import uuid
 from functools import lru_cache
 
@@ -38,6 +39,9 @@ THUMB_SUFFIX = "__thumb.webp"
 THUMB_MAX_PX = 400
 #: Images are downscaled to this on upload (Cloudinary used to do q_auto).
 IMAGE_MAX_PX = 1600
+#: Photos resized at the same time; the rest wait their turn. Ten at once took
+#: ten times longer than ten in turn and froze the whole server meanwhile.
+_RESIZE_SLOTS = threading.BoundedSemaphore(3)
 
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -124,10 +128,11 @@ def key_from_media_url(url: str) -> str | None:
     return PUBLIC_PREFIX + str(url).split(MEDIA_PATH, 1)[1].split("?", 1)[0]
 
 
-def presigned_get(key: str, ttl: int = PUBLIC_URL_TTL, *, download_name: str | None = None) -> str:
+def presigned_get(key: str, ttl: int = PUBLIC_URL_TTL, *, download_name: str | None = None,
+                  attachment: bool = False) -> str:
     params = {"Bucket": bucket(), "Key": key}
     if download_name:
-        params["ResponseContentDisposition"] = f'inline; filename="{safe_filename(download_name)}"'
+        params["ResponseContentDisposition"] = f'{"attachment" if attachment else "inline"}; filename="{safe_filename(download_name)}"'
     return client(public=True).generate_presigned_url("get_object", Params=params, ExpiresIn=int(ttl))
 
 
@@ -194,15 +199,18 @@ def upload(file, folder: str, *, private: bool = False, is_image: bool = False) 
     content_type = getattr(file, "content_type", None) or mimetypes.guess_type(name)[0] or "application/octet-stream"
     if hasattr(file, "seek"):
         file.seek(0)
-    data = file.read()
     key = build_key(folder, name, private=private)
 
     thumb_url = None
-    if is_image and not private:
-        resized = _downscale(data, IMAGE_MAX_PX)
-        if resized:
-            data, content_type = resized
-        thumb = _downscale(data, THUMB_MAX_PX, fmt="WEBP")
+    if not is_image or private:
+        data = file.read()
+    else:
+        with _RESIZE_SLOTS:
+            data = file.read()  # not before its turn, so waiting photos don't fill the memory
+            resized = _downscale(data, IMAGE_MAX_PX)
+            if resized:
+                data, content_type = resized
+            thumb = _downscale(data, THUMB_MAX_PX, fmt="WEBP")
         if thumb:
             put_bytes(key + THUMB_SUFFIX, thumb[0], thumb[1])
             thumb_url = media_url(key + THUMB_SUFFIX)

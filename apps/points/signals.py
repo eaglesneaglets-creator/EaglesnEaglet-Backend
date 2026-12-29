@@ -54,19 +54,7 @@ def award_points_on_content_completion(sender, instance, **kwargs):
     # Check if entire module is now complete
     from apps.content.services import ProgressService
 
-    module = content_item.module
-    completion = ProgressService.get_module_completion_percentage(
-        instance.user, module.id
-    )
-    if completion >= 100.0:
-        PointService.award_points(
-            user=instance.user,
-            activity_type="module_complete",
-            source_id=module.id,
-            nest=nest,
-            description=f"Module completed: {module.title}",
-            override_points=module.points_value or None,
-        )
+    ProgressService.check_module_completion(instance.user, content_item.module)
 
     # Invalidate dashboard stats cache
     from apps.analytics.services import AnalyticsService

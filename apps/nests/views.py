@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ViewSet
 
+from apps.users.constants import with_photo
 from core.pagination import StandardResultsSetPagination
 from core.permissions import IsApprovedMember, IsEagleOrAdmin, IsNestMember, IsNestOwnerFromURL, IsSuperAdmin
 
@@ -118,7 +119,7 @@ class NestViewSet(ViewSet):
         from .models import Nest
         try:
             nest = _annotate_nest_counts(
-                Nest.objects.select_related("eagle", "eagle__mentor_kyc")
+                Nest.objects.select_related(*with_photo("eagle"))
                 .prefetch_related("programs__objectives__rules")
             ).get(pk=pk)
         except Nest.DoesNotExist:
@@ -212,7 +213,7 @@ class NestViewSet(ViewSet):
             NestMembership.objects
             .filter(nest=nest, status="active")
             .exclude(user=nest.eagle)
-            .select_related("user")
+            .select_related(*with_photo("user"))
         )
         data = [
             {
@@ -724,7 +725,7 @@ class ProgramEnrollmentViewSet(ViewSet):
     def _get_obj(self, pk):
         return (
             ProgramEnrollment.objects
-            .select_related("program__nest", "mentee")
+            .select_related("program__nest", *with_photo("mentee"))
             .get(pk=pk)
         )
 
@@ -738,7 +739,7 @@ class ProgramEnrollmentViewSet(ViewSet):
 
         qs = (
             ProgramEnrollment.objects
-            .select_related("program__nest", "mentee")
+            .select_related("program__nest", *with_photo("mentee"))
             .order_by("-requested_at")
         )
         if not request.user.is_staff:

@@ -238,6 +238,9 @@ class MembershipSerializer(serializers.ModelSerializer):
 
     def get_total_points(self, obj):
         """Sum of all points earned by this user."""
+        # The member list computes this in its own query (MembershipService.get_nest_members).
+        if hasattr(obj, "member_points"):
+            return obj.member_points
         from django.db.models import Sum
         from apps.points.models import PointTransaction
         result = PointTransaction.objects.filter(
@@ -247,6 +250,8 @@ class MembershipSerializer(serializers.ModelSerializer):
 
     def get_current_module(self, obj):
         """Title of the most recently accessed module in this nest."""
+        if hasattr(obj, "latest_module"):
+            return obj.latest_module
         from apps.content.models import ContentProgress
         latest = (
             ContentProgress.objects.filter(
@@ -326,6 +331,9 @@ class NestPostSerializer(serializers.ModelSerializer):
         return obj.likes.filter(user=request.user).exists()
 
     def get_comments(self, obj):
+        # The feed prefetches these for the whole page (CommunityService.get_nest_posts).
+        if hasattr(obj, "top_level_comments"):
+            return NestPostCommentSerializer(obj.top_level_comments, many=True).data
         top_level = (
             obj.comments.filter(parent=None)
             .select_related("author")

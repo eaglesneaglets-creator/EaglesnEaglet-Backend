@@ -305,6 +305,9 @@ class StoreService:
         Raises ValidationError if cart is empty or any item is out of stock.
         """
         cart = StoreService.get_or_create_cart(user)
+        # Lock the cart before reading it. A double click sends two requests at
+        # once; the second must wait and then find the cart empty, not order twice.
+        Cart.objects.select_for_update().get(pk=cart.pk)
         cart_items = list(
             CartItem.objects.filter(cart=cart).select_related("product")
         )
@@ -315,7 +318,7 @@ class StoreService:
         product_ids = [item.product_id for item in cart_items]
         products_map = {
             p.id: p
-            for p in Product.objects.select_for_update().filter(pk__in=product_ids)
+            for p in Product.objects.select_for_update().filter(pk__in=product_ids).order_by("pk")
         }
 
         # Validate stock
