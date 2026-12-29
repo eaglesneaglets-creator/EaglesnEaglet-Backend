@@ -57,7 +57,6 @@ class HubtelClient:
         Returns Hubtel channel string: mtn-gh, vodafone-gh, or tigo-gh.
         """
         digits = re.sub(r"[\s\-\(\)+]", "", phone)
-        # Normalise to local format for prefix matching
         local = digits[3:] if digits.startswith("233") else digits
         local = "0" + local if not local.startswith("0") else local
 
@@ -116,7 +115,6 @@ class HubtelClient:
         account = settings.HUBTEL_POS_SALES_ID or settings.HUBTEL_MERCHANT_ID or ''
         url = cls.BASE_URL.format(account=account)
 
-        # Use provided channel or auto-detect from phone number
         detected_channel = channel or cls.detect_channel(phone)
 
         payload = {

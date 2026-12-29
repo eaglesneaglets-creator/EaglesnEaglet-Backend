@@ -20,10 +20,6 @@ from apps.content.models import ContentProgress, AssignmentSubmission
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Existing point-awarding signals
-# ---------------------------------------------------------------------------
-
 @receiver(post_save, sender=ContentProgress)
 def award_points_on_content_completion(sender, instance, **kwargs):
     """Award points when a content item is marked as completed."""
@@ -51,12 +47,10 @@ def award_points_on_content_completion(sender, instance, **kwargs):
         override_points=content_item.points_value or None,
     )
 
-    # Check if entire module is now complete
     from apps.content.services import ProgressService
 
     ProgressService.check_module_completion(instance.user, content_item.module)
 
-    # Invalidate dashboard stats cache
     from apps.analytics.services import AnalyticsService
     AnalyticsService.clear_dashboard_cache(instance.user.id, instance.user.role)
 
@@ -88,18 +82,12 @@ def award_points_on_assignment_submission(sender, instance, created, **kwargs):
         override_points=assignment.points_value or None,
     )
 
-    # Clear cached stats
     from apps.analytics.services import AnalyticsService
     AnalyticsService.clear_dashboard_cache(instance.user.id, instance.user.role)
 
 
-# ---------------------------------------------------------------------------
-# One-time badge signals
-# NOTE: sender strings use "app_label.ModelName" format (two parts).
-# Django resolves these using the app_label from AppConfig, which is the
-# short label (e.g. "users", "nests", "content", "points") — NOT the full
-# module path like "apps.users".
-# ---------------------------------------------------------------------------
+# Sender strings use "app_label.ModelName", where app_label is the short
+# label (e.g. "users"), NOT the full module path "apps.users".
 
 def _is_eaglet(user) -> bool:
     """Return True only for Eaglet (mentee) users."""
@@ -159,11 +147,8 @@ def on_early_assignment_submit(sender, instance, created, **kwargs):
         PointService.award_one_time_badge(instance.user, "early_bird")
 
 
-# ---------------------------------------------------------------------------
-# Summary-cache invalidation (perf audit B1/B2)
 # get_user_points_summary() is cached 60s; these receivers drop the cache the
 # moment new points or a badge land so the dashboard reflects awards instantly.
-# ---------------------------------------------------------------------------
 
 @receiver(post_save, sender="points.PointTransaction")
 def invalidate_summary_on_txn(sender, instance, created, **kwargs):

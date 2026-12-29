@@ -47,12 +47,10 @@ def _auto_revoke_on_suspend(sender, instance: User, created: bool, **kwargs):
     if not instance.is_platform_staff:
         return
 
-    # Drop the flag.
     User.objects.filter(pk=instance.pk).update(is_platform_staff=False)
     # Mutate the in-memory instance too so any downstream listeners see fresh state.
     instance.is_platform_staff = False
 
-    # Audit entry.
     AdminRoleAudit.objects.create(
         actor=None,
         target=instance,

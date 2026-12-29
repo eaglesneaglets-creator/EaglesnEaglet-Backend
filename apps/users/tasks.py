@@ -89,10 +89,6 @@ def _send_templated_email(task, user_id, email_name, template, subject_key,
         raise task.retry(exc=exc, countdown=60 * (2 ** task.request.retries))
 
 
-# ---------------------------------------------------------------------------
-# Individual email tasks — each one is thin: just wires up context_builder
-# ---------------------------------------------------------------------------
-
 @shared_task(bind=True, max_retries=3, soft_time_limit=60, time_limit=90)
 def send_verification_email(self, user_id, raw_token):
     """Send email verification email to user.
@@ -222,10 +218,6 @@ def send_kyc_changes_requested_email(self, user_id, review_notes):
     )
 
 
-# =============================================================================
-# MAINTENANCE TASKS
-# =============================================================================
-
 @shared_task(name='users.cleanup_expired_sessions')
 def cleanup_expired_sessions():
     """
@@ -258,10 +250,6 @@ def cleanup_expired_sessions():
         expired_count, stale_count,
     )
 
-
-# =============================================================================
-# PROFILE TASKS (For both Mentor and Mentee KYC)
-# =============================================================================
 
 @shared_task(bind=True, max_retries=3, soft_time_limit=60, time_limit=90)
 def send_profile_submitted_email(self, user_id, role):
@@ -336,9 +324,7 @@ def send_profile_changes_requested_email(self, user_id, role, review_notes):
     )
 
 
-# =============================================================================
 # C8 — DATABASE BACKUP TASK
-# =============================================================================
 
 BACKUPS_TO_KEEP = 7
 BACKUP_KEY_PREFIX = 'private/backups/'
@@ -415,10 +401,6 @@ def backup_database():
     logger.info("backup_database: created %s (%d KB)", name, len(data) // 1024)
     return name
 
-
-# =============================================================================
-# Email Change (Phase 11-02)
-# =============================================================================
 
 EMAIL_CHANGE_EXPIRY_HOURS = 24
 

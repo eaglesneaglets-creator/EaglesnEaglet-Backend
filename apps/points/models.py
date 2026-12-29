@@ -13,10 +13,6 @@ from django.db import models
 from core.mixins import TimestampMixin
 
 
-# ---------------------------------------------------------------------------
-# Point Configuration — admin-configurable point values
-# ---------------------------------------------------------------------------
-
 class PointConfiguration(TimestampMixin, models.Model):
     """
     Configurable point values per activity type.
@@ -52,10 +48,6 @@ class PointConfiguration(TimestampMixin, models.Model):
     def __str__(self) -> str:
         return f"{self.get_activity_type_display()}: {self.points_value}pts"
 
-
-# ---------------------------------------------------------------------------
-# Points Policy — governance for MANUAL awards (Phase 31-01)
-# ---------------------------------------------------------------------------
 
 class PointsPolicy(TimestampMixin, models.Model):
     """Superadmin-controlled limits on manual point awards. Singleton (pk=1).
@@ -110,10 +102,6 @@ class PointsPolicy(TimestampMixin, models.Model):
         return policy
 
 
-# ---------------------------------------------------------------------------
-# Point Transaction — immutable ledger
-# ---------------------------------------------------------------------------
-
 class PointTransaction(TimestampMixin, models.Model):
     """
     Immutable record of points earned or spent.
@@ -166,9 +154,9 @@ class PointTransaction(TimestampMixin, models.Model):
             models.Index(fields=["nest", "user"]),
             models.Index(fields=["activity_type", "created_at"]),  # New for aggregation
             models.Index(fields=["-created_at"]), # General sorting/recent filtering
-            # Phase 31-01: the per-mentor daily budget is summed from this ledger on
-            # EVERY manual award, filtered by awarder + date. Without this index that
-            # is a seq-scan over a table that only ever grows.
+            # The per-mentor daily budget is summed from this ledger on every manual
+            # award, filtered by awarder + date. Without this index that is a seq-scan
+            # over a table that only ever grows.
             models.Index(fields=["awarded_by", "-created_at"]),
         ]
 
@@ -176,10 +164,6 @@ class PointTransaction(TimestampMixin, models.Model):
         sign = "+" if self.points > 0 else ""
         return f"{self.user}: {sign}{self.points} ({self.activity_type})"
 
-
-# ---------------------------------------------------------------------------
-# Badge
-# ---------------------------------------------------------------------------
 
 class Badge(TimestampMixin, models.Model):
     """Achievement badge that users can earn."""

@@ -31,7 +31,7 @@ class FileUploadMixin:
     """
 
     upload_field_name = 'file'
-    max_file_size = 5 * 1024 * 1024  # 5MB default
+    max_file_size = 5 * 1024 * 1024
     allowed_extensions = ()
     allowed_content_types = ()
 
@@ -53,7 +53,6 @@ class FileUploadMixin:
                 self.upload_field_name: f'No file provided in the "{self.upload_field_name}" field.'
             })
 
-        # Validate file size
         if uploaded_file.size > self.max_file_size:
             max_mb = self.max_file_size / (1024 * 1024)
             raise ValidationError({
@@ -63,7 +62,6 @@ class FileUploadMixin:
                 )
             })
 
-        # Validate extension
         if self.allowed_extensions:
             ext = ''
             if '.' in uploaded_file.name:
@@ -75,7 +73,6 @@ class FileUploadMixin:
                     self.upload_field_name: f'File type ".{ext}" is not allowed. Accepted types: {allowed}'
                 })
 
-        # Validate content type (if configured)
         if self.allowed_content_types:
             if uploaded_file.content_type not in self.allowed_content_types:
                 raise ValidationError({

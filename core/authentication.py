@@ -109,7 +109,6 @@ class CookieJWTAuthentication(JWTAuthentication):
         return user
 
     def authenticate(self, request):
-        # 1. Try httpOnly cookie first
         raw_token = request.COOKIES.get('access_token')
 
         if raw_token is not None:

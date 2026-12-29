@@ -20,8 +20,6 @@ def _choices_dict(choices_cls):
     return dict(choices_cls.choices)
 
 
-# -- Raw value→label registries -----------------------------------------------
-
 ENUMS = {
     'enrollment_status': _choices_dict(ProgramEnrollment.Status),
     'program_status': _choices_dict(Program.Status),
@@ -33,10 +31,8 @@ ENUMS = {
 }
 
 
-# -- Semantic groupings (UI-facing buckets) -----------------------------------
-#
-# A status may belong to exactly one group. The "approved" bucket is what
-# the mentee sees as success state; "declined" is any terminal-negative.
+# A status may belong to exactly one group. "approved" is what the mentee sees
+# as the success state; "declined" is any terminal negative.
 
 ENUM_GROUPS = {
     'enrollment_status_groups': {

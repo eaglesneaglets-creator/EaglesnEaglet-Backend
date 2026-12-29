@@ -22,7 +22,7 @@ def eagle_user(db):
     User = get_user_model()
     return User.objects.create_user(
         email="eagle@test.com",
-        password="TestPassword123!",  # Placeholder - not a real credential
+        password="TestPassword123!",
         role="eagle",
         first_name="Eagle",
         last_name="User",
@@ -40,7 +40,7 @@ def eaglet_user(db):
     User = get_user_model()
     return User.objects.create_user(
         email="eaglet@test.com",
-        password="TestPassword123!",  # Placeholder - not a real credential
+        password="TestPassword123!",
         role="eaglet",
         first_name="Eaglet",
         last_name="User",

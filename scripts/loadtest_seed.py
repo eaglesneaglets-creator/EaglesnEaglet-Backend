@@ -35,7 +35,7 @@ User = get_user_model()
 LT_PREFIX = 'lt_'           # email tag for all seeded users
 N_EAGLES = 50               # mentors (each owns a nest)
 N_EAGLETS = 450             # mentees
-PWD = 'LoadTest123!'        # placeholder — local only, not a real credential
+PWD = 'LoadTest123!'
 
 
 def teardown():
@@ -68,7 +68,6 @@ def seed():
         eagles.append(u)
     print(f'Eagles ready: {len(eagles)}')
 
-    # One nest per eagle.
     nests = []
     for i, eagle in enumerate(eagles):
         nest, _ = Nest.objects.get_or_create(

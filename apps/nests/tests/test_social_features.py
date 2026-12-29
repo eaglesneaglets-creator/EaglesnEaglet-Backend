@@ -235,7 +235,7 @@ def test_list_posts_returns_liked_by_me(db, api_client, nest, eagle, member, pos
     assert by_id[str(other.id)] is False
 
 
-# ── Cross-nest isolation (IDOR) ────────────────────────────────────────────
+# Cross-nest isolation (IDOR)
 # IsNestMember authorises the {nest_pk} in the URL. The post/comment ids must
 # therefore be resolved INSIDE that nest, or a member of nest A could read and
 # act on nest B's posts simply by swapping ids.

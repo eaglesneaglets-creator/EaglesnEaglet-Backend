@@ -29,10 +29,6 @@ from .validators import (
 from django.core.exceptions import ValidationError
 
 
-# =============================================================================
-# USER MODEL TESTS
-# =============================================================================
-
 @pytest.mark.django_db
 class TestUserModel:
     """Tests for the User model."""
@@ -86,7 +82,6 @@ class TestUserModel:
         assert eagle_user.failed_login_attempts == 0
         assert not eagle_user.is_account_locked
 
-        # Simulate 5 failed attempts
         for _ in range(5):
             eagle_user.increment_failed_login()
 
@@ -111,10 +106,6 @@ class TestUserModel:
         assert original_email not in eagle_user.email
 
 
-# =============================================================================
-# VALIDATOR TESTS
-# =============================================================================
-
 @pytest.mark.django_db
 class TestValidators:
     """Tests for custom validators."""
@@ -133,7 +124,7 @@ class TestValidators:
     def test_invalid_ghana_phone_raises_error(self):
         """Test invalid phone numbers raise ValidationError."""
         invalid_phones = [
-            '123456789',       # No prefix
+            '123456789',
             '+1234567890',     # Wrong country
             '+233123',         # Too short
             '+2330123456789',  # Too long
@@ -186,10 +177,6 @@ class TestValidators:
             with pytest.raises(ValidationError):
                 validate_national_id(id_num)
 
-
-# =============================================================================
-# AUTHENTICATION API TESTS
-# =============================================================================
 
 @pytest.mark.django_db
 class TestAuthenticationAPI:
@@ -331,10 +318,6 @@ class TestAuthenticationAPI:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
 
-# =============================================================================
-# MENTOR PROFILE/KYC TESTS
-# =============================================================================
-
 @pytest.mark.django_db
 class TestMentorProfileAPI:
     """Tests for Mentor profile/KYC endpoints."""
@@ -382,19 +365,13 @@ class TestMentorProfileAPI:
 
     def test_mentor_profile_completion_percentage(self, authenticated_client, eagle_user):
         """Test profile completion percentage calculation."""
-        # Create empty profile
         url = reverse('users:mentor-profile')
-        authenticated_client.get(url)  # Creates profile
+        authenticated_client.get(url)
 
         response = authenticated_client.get(url)
 
-        # Empty profile should have low completion
         assert response.data['data']['completion_percentage'] < 50
 
-
-# =============================================================================
-# MENTEE PROFILE/KYC TESTS
-# =============================================================================
 
 @pytest.mark.django_db
 class TestMenteeProfileAPI:
@@ -442,17 +419,12 @@ class TestMenteeProfileAPI:
         assert response.status_code == status.HTTP_403_FORBIDDEN
 
 
-# =============================================================================
-# PROFILE SUBMISSION TESTS
-# =============================================================================
-
 @pytest.mark.django_db
 class TestProfileSubmission:
     """Tests for profile submission functionality."""
 
     def test_submit_incomplete_profile_fails(self, authenticated_client, eagle_user):
         """Test that submitting incomplete profile fails."""
-        # Create empty profile
         MentorKYC.objects.create(user=eagle_user)
 
         url = reverse('users:profile-submit')
@@ -463,7 +435,6 @@ class TestProfileSubmission:
 
     def test_submit_complete_mentor_profile(self, authenticated_client, mentor_kyc):
         """Test submitting a complete mentor profile."""
-        # Make profile complete
         mentor_kyc.display_picture = 'test.jpg'
         mentor_kyc.cv = 'test.pdf'
         mentor_kyc.save()
@@ -483,10 +454,6 @@ class TestProfileSubmission:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
 
-# =============================================================================
-# FILE UPLOAD TESTS
-# =============================================================================
-
 @pytest.mark.django_db
 class TestFileUpload:
     """Tests for file upload endpoints."""
@@ -495,7 +462,6 @@ class TestFileUpload:
         """Test uploading a profile picture."""
         url = reverse('users:upload-picture')
 
-        # Create a simple test image
         image = SimpleUploadedFile(
             name='test.jpg',
             content=b'\x89PNG\r\n\x1a\n' + b'\x00' * 100,
@@ -511,7 +477,6 @@ class TestFileUpload:
         """Test uploading a CV."""
         url = reverse('users:upload-cv')
 
-        # Create a simple test PDF
         cv = SimpleUploadedFile(
             name='test.pdf',
             content=b'%PDF-1.4 test content' + b'\x00' * 100,
@@ -523,10 +488,6 @@ class TestFileUpload:
         # Should succeed, return file error, or 503 if storage (Cloudinary) is unconfigured
         assert response.status_code in [status.HTTP_200_OK, status.HTTP_400_BAD_REQUEST, status.HTTP_503_SERVICE_UNAVAILABLE]
 
-
-# =============================================================================
-# ADMIN KYC REVIEW TESTS
-# =============================================================================
 
 @pytest.mark.django_db
 class TestAdminKYCReview:
@@ -549,7 +510,6 @@ class TestAdminKYCReview:
         response = admin_client.get(url, {'role': 'mentor'})
 
         assert response.status_code == status.HTTP_200_OK
-        # All returned applications should be mentors
         for app in response.data['data']['applications']:
             assert app.get('role', 'mentor') == 'mentor'
 
@@ -650,10 +610,6 @@ class TestAdminKYCReview:
         assert response.status_code == status.HTTP_403_FORBIDDEN
 
 
-# =============================================================================
-# KYC MODEL TESTS
-# =============================================================================
-
 @pytest.mark.django_db
 class TestMentorKYCModel:
     """Tests for MentorKYC model."""
@@ -665,10 +621,8 @@ class TestMentorKYCModel:
 
     def test_mentor_kyc_is_complete(self, mentor_kyc):
         """Test is_complete property."""
-        # Without display picture and CV
         assert not mentor_kyc.is_complete
 
-        # With display picture and CV
         mentor_kyc.display_picture = 'test.jpg'
         mentor_kyc.cv = 'test.pdf'
         mentor_kyc.save()
@@ -678,15 +632,12 @@ class TestMentorKYCModel:
         """Test completion percentage calculation."""
         kyc = MentorKYC.objects.create(user=eagle_user)
 
-        # Empty profile
         assert kyc.completion_percentage < 20
 
-        # Add some fields
         kyc.location = 'Test Location'
         kyc.phone_number = '+233201234567'
         kyc.save()
 
-        # Should be higher now
         assert kyc.completion_percentage > 10
 
 
@@ -701,10 +652,8 @@ class TestMenteeKYCModel:
 
     def test_mentee_kyc_is_complete(self, mentee_kyc):
         """Test is_complete property."""
-        # Without display picture
         assert not mentee_kyc.is_complete
 
-        # With display picture
         mentee_kyc.display_picture = 'test.jpg'
         mentee_kyc.save()
         assert mentee_kyc.is_complete
@@ -713,22 +662,15 @@ class TestMenteeKYCModel:
         """Test completion percentage calculation."""
         kyc = MenteeKYC.objects.create(user=eaglet_user)
 
-        # Empty profile
         assert kyc.completion_percentage < 20
 
-        # Add some fields
         kyc.country = 'Ghana'
         kyc.city = 'Accra'
         kyc.phone_number = '+233201234567'
         kyc.save()
 
-        # Should be higher now
         assert kyc.completion_percentage > 10
 
-
-# =============================================================================
-# EDGE CASE TESTS
-# =============================================================================
 
 @pytest.mark.django_db
 class TestEdgeCases:
@@ -738,7 +680,7 @@ class TestEdgeCases:
         """Test that duplicate email registration fails."""
         url = reverse('users:register')
         data = {
-            'email': 'eagle@test.com',  # Already exists
+            'email': 'eagle@test.com',
             'password': 'SecurePass123!',
             'password_confirm': 'SecurePass123!',
             'first_name': 'Duplicate',
@@ -770,32 +712,24 @@ class TestEdgeCases:
         """Test that KYC status transitions correctly."""
         assert mentor_kyc.status == 'draft'
 
-        # Make complete and submit
         mentor_kyc.display_picture = 'test.jpg'
         mentor_kyc.cv = 'test.pdf'
         mentor_kyc.save()
         mentor_kyc.submit()
         assert mentor_kyc.status == 'submitted'
 
-        # Cannot submit again
-        mentor_kyc.submit()  # Should not change status
+        mentor_kyc.submit()
         assert mentor_kyc.status == 'submitted'
 
     def test_expired_token_rejected(self, api_client, eagle_user):
         """Test that expired tokens are rejected."""
-        # This would require mocking time, simplified version:
         url = reverse('users:current-user')
 
-        # Use invalid token
         api_client.credentials(HTTP_AUTHORIZATION='Bearer invalidtoken123')
         response = api_client.get(url)
 
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
-
-# =============================================================================
-# REGRESSION: views package import paths (plan 11.5-04 hotfix)
-# =============================================================================
 
 @pytest.mark.django_db
 class TestViewsPackageImports:

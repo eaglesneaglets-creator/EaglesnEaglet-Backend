@@ -22,7 +22,6 @@ from .db import release_shared_connection
 #: configured. ``upload_media`` is the neutral alias for new code.
 
 
-# Folder map – mirrors CLOUDINARY_FOLDERS in settings
 FOLDER_MAP = {
     'profile_pictures': 'eaglesneaglets/images/profile_pictures',
     'government_ids': 'eaglesneaglets/documents/government_ids',
@@ -34,7 +33,6 @@ FOLDER_MAP = {
     'misc': 'eaglesneaglets/misc',
 }
 
-# Image preset configs for different use cases
 IMAGE_PRESETS = {
     'thumbnail': {'width': 150, 'height': 150, 'crop': 'fill', 'gravity': 'face'},
     'avatar': {'width': 200, 'height': 200, 'crop': 'fill', 'gravity': 'face'},
@@ -52,10 +50,9 @@ def get_folder(file_type: str) -> str:
     return folders.get(file_type, folders.get('misc', 'eaglesneaglets/misc'))
 
 
-# ─── Validated upload contexts (audit P1 #9) ────────────────────────────────
 # Each "context" maps to an explicit allow-list of MIME types and a size
-# ceiling. Callers MUST pass a context name; the generic `upload_to_cloudinary`
-# stays for backward compat but new code should go through `upload_validated`.
+# ceiling. New code should go through `upload_validated`, not the generic
+# `upload_to_cloudinary`.
 
 UPLOAD_CONTEXTS = {
     'content_thumbnail': {
@@ -270,7 +267,6 @@ def upload_to_cloudinary(file, file_type: str, **kwargs):
                 detail={"file": "Upload service is unreachable right now. Please try again in a moment."}
             ) from exc
 
-    # Determine resource type based on file_type or extension
     resource_type = 'auto'
     filename = str(file).lower()
     
@@ -297,7 +293,6 @@ def upload_to_cloudinary(file, file_type: str, **kwargs):
         'timeout': 30,
     }
 
-    # Apply image-specific optimizations on upload
     if resource_type == 'image':
         upload_options.update({
             'quality': 'auto',          # Automatic quality optimization
@@ -341,12 +336,10 @@ def upload_to_cloudinary(file, file_type: str, **kwargs):
         'raw': result,
     }
 
-    # Generate optimized URLs for images
     if resource_type == 'image' and public_id:
         response['optimized_url'] = get_optimized_url(public_id)
         response['thumbnail_url'] = get_optimized_url(public_id, preset='thumbnail')
 
-    # Manual thumbnail upload support
     thumbnail = kwargs.get('thumbnail')
     if thumbnail:
         thumb_result = upload_to_cloudinary(thumbnail, file_type='content_images')

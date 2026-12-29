@@ -52,7 +52,7 @@ class Command(BaseCommand):
                         continue
                     try:
                         ref = privatize_public_asset(value)
-                    except Exception as exc:  # Cloudinary API error: report, keep going
+                    except Exception as exc:
                         totals["failed"] += 1
                         self.stderr.write(f"{model.__name__}.{field} pk={pk}: conversion failed: {exc}")
                         continue

@@ -49,7 +49,6 @@ class MentorKYCView(APIView):
     def patch(self, request):
         kyc, _ = MentorKYC.objects.get_or_create(user=request.user)
 
-        # Don't allow modifications to submitted applications
         if kyc.status in ['submitted', 'under_review', 'approved']:
             return Response({
                 'success': False,
@@ -106,7 +105,6 @@ class MentorKYCStepView(APIView):
 
         kyc, _ = MentorKYC.objects.get_or_create(user=request.user)
 
-        # Don't allow modifications to submitted applications
         if kyc.status in ['submitted', 'under_review', 'approved']:
             return Response({
                 'success': False,
@@ -121,7 +119,6 @@ class MentorKYCStepView(APIView):
         serializer = serializer_class(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        # Save with the appropriate method
         if step_number == 1:
             serializer.save(user=request.user, kyc=kyc)
         else:
@@ -155,7 +152,6 @@ class MentorKYCSubmitView(APIView):
                 }
             }, status=status.HTTP_404_NOT_FOUND)
 
-        # Check if already submitted
         if kyc.status in ['submitted', 'under_review', 'approved']:
             return Response({
                 'success': False,
@@ -166,9 +162,7 @@ class MentorKYCSubmitView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Try to submit
         if kyc.submit():
-            # Send confirmation email
             try:
                 from ..tasks import send_kyc_submitted_email
                 send_kyc_submitted_email.delay(str(request.user.id))
@@ -206,7 +200,6 @@ class UploadGovernmentIDView(APIView):
     def post(self, request):
         kyc, _ = MentorKYC.objects.get_or_create(user=request.user)
 
-        # Don't allow modifications to submitted applications
         if kyc.status in ['submitted', 'under_review', 'approved']:
             return Response({
                 'success': False,
@@ -228,7 +221,6 @@ class UploadGovernmentIDView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Validate file size (10MB max)
         if file.size > 10 * 1024 * 1024:
             return Response({
                 'success': False,
@@ -239,7 +231,6 @@ class UploadGovernmentIDView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Validate file type
         allowed_types = ['application/pdf', 'image/jpeg', 'image/png']
         if file.content_type not in allowed_types:
             return Response({
@@ -251,9 +242,8 @@ class UploadGovernmentIDView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Upload to Cloudinary and store the secure_url directly
-        # Identity documents are stored PRIVATE (authenticated delivery); the
-        # field keeps an opaque reference and readers get a short-lived URL.
+        # Identity documents are stored PRIVATE (authenticated delivery); the field
+        # keeps an opaque reference and readers get a short-lived URL.
         from core.private_docs import signed_document_url, upload_private_document
         try:
             stored_ref = upload_private_document(file, 'government_ids')
@@ -286,7 +276,6 @@ class UploadRecommendationView(APIView):
     def post(self, request):
         kyc, _ = MentorKYC.objects.get_or_create(user=request.user)
 
-        # Don't allow modifications to submitted applications
         if kyc.status in ['submitted', 'under_review', 'approved']:
             return Response({
                 'success': False,
@@ -308,7 +297,6 @@ class UploadRecommendationView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Validate file size (10MB max)
         if file.size > 10 * 1024 * 1024:
             return Response({
                 'success': False,
@@ -319,7 +307,6 @@ class UploadRecommendationView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Validate file type
         allowed_types = ['application/pdf', 'application/msword',
                          'application/vnd.openxmlformats-officedocument.wordprocessingml.document']
         if file.content_type not in allowed_types:
@@ -332,9 +319,8 @@ class UploadRecommendationView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Upload to Cloudinary and store the secure_url directly
-        # Identity documents are stored PRIVATE (authenticated delivery); the
-        # field keeps an opaque reference and readers get a short-lived URL.
+        # Identity documents are stored PRIVATE (authenticated delivery); the field
+        # keeps an opaque reference and readers get a short-lived URL.
         from core.private_docs import signed_document_url, upload_private_document
         try:
             stored_ref = upload_private_document(file, 'recommendations')
@@ -353,8 +339,3 @@ class UploadRecommendationView(APIView):
             },
             'message': 'Recommendation letter uploaded successfully.'
         })
-
-
-# =============================================================================
-# EAGLET (MENTEE) PROFILE VIEWS
-# =============================================================================

@@ -58,9 +58,3 @@ class PublicMentorAvailabilityView(APIView):
         slots = MentorAvailability.objects.filter(mentor_id=user_id, is_active=True)
         serializer = MentorAvailabilitySerializer(slots, many=True)
         return Response({'success': True, 'data': serializer.data})
-
-
-# =============================================================================
-# Account Settings (Phase 11-02)
-# =============================================================================
-

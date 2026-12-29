@@ -1,17 +1,10 @@
-# =============================================================================
-# Eagles & Eaglets - Docker Compose
-# =============================================================================
 # Usage:
 #   Development:  docker-compose up
 #   Production:   docker-compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 #   Stop:         docker-compose down
 #   With volumes: docker-compose down -v  (removes database data)
-# =============================================================================
 
 services:
-  # ---------------------------------------------------------------------------
-  # PostgreSQL Database
-  # ---------------------------------------------------------------------------
   db:
     image: postgres:16-alpine
     restart: unless-stopped
@@ -29,9 +22,6 @@ services:
       timeout: 5s
       retries: 5
 
-  # ---------------------------------------------------------------------------
-  # Redis (Cache, Sessions, Celery Broker)
-  # ---------------------------------------------------------------------------
   redis:
     image: redis:7-alpine
     restart: unless-stopped
@@ -45,9 +35,6 @@ services:
       timeout: 5s
       retries: 5
 
-  # ---------------------------------------------------------------------------
-  # Django Backend
-  # ---------------------------------------------------------------------------
   backend:
     build:
       context: .
@@ -71,9 +58,6 @@ services:
       redis:
         condition: service_healthy
 
-  # ---------------------------------------------------------------------------
-  # Celery Worker (Background Tasks)
-  # ---------------------------------------------------------------------------
   celery:
     build:
       context: .
@@ -94,9 +78,6 @@ services:
       redis:
         condition: service_healthy
 
-  # ---------------------------------------------------------------------------
-  # Celery Beat (Scheduled Tasks)
-  # ---------------------------------------------------------------------------
   celery-beat:
     build:
       context: .

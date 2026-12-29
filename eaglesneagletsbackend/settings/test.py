@@ -18,12 +18,10 @@ DEBUG = False
 ALLOWED_HOSTS = ['testserver', 'localhost', '127.0.0.1']
 
 # Hubtel doesn't ship a signature, so HUBTEL_WEBHOOK_SECRET is unset by
-# default. The few legacy tests that mock _validate_signature still
-# behave correctly because the view's `if secret:` branch is skipped.
-# HUBTEL_WEBHOOK_SECRET = ""
+# default. Tests that mock _validate_signature still behave correctly because
+# the view's `if secret:` branch is skipped.
 
 
-# Use SQLite for faster tests (or in-memory PostgreSQL)
 _test_database_url = os.environ.get('TEST_DATABASE_URL')
 DATABASES = {
     'default': (
@@ -37,7 +35,6 @@ DATABASES = {
 }
 
 
-# Disable migrations for faster tests
 class DisableMigrations:
     def __contains__(self, item):
         return True
@@ -52,13 +49,11 @@ class DisableMigrations:
 MIGRATION_MODULES = DisableMigrations()
 
 
-# Use simple password hasher for faster tests
 PASSWORD_HASHERS = [
     'django.contrib.auth.hashers.MD5PasswordHasher',
 ]
 
 
-# Disable caching
 CACHES = {
     'default': {
         'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
@@ -66,7 +61,6 @@ CACHES = {
 }
 
 
-# Use in-memory channel layer
 CHANNEL_LAYERS = {
     'default': {
         'BACKEND': 'channels.layers.InMemoryChannelLayer'
@@ -89,11 +83,9 @@ CELERY_TASK_ALWAYS_EAGER = False
 CELERY_TASK_EAGER_PROPAGATES = False
 
 
-# Email - Use in-memory backend
 EMAIL_BACKEND = 'django.core.mail.backends.locmem.EmailBackend'
 
 
-# Disable logging during tests
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': True,
@@ -109,12 +101,10 @@ LOGGING = {
 }
 
 
-# Simplified JWT for tests
 SIMPLE_JWT['ACCESS_TOKEN_LIFETIME'] = timedelta(hours=1)
 SIMPLE_JWT['REFRESH_TOKEN_LIFETIME'] = timedelta(days=7)
 
 
-# Security settings disabled for tests
 SECURE_SSL_REDIRECT = False
 SESSION_COOKIE_SECURE = False
 CSRF_COOKIE_SECURE = False

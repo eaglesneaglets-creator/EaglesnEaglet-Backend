@@ -57,8 +57,6 @@ class Command(BaseCommand):
             f"active_enrollments={active_created} pending_enrollments={pending_created}"
         ))
 
-    # ------------------------------------------------------------------
-
     def _backfill_default_programs(self, nests, dry_run, chunk_size):
         created = 0
         nests_needing_program = nests.exclude(

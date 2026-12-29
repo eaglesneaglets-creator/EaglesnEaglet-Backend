@@ -56,7 +56,6 @@ def test_endpoint_returns_required_keys(auth_client):
 def test_response_shape(auth_client):
     resp = auth_client.get("/api/v1/enums/")
     data = resp.json()["data"]
-    # enrollment_status is a dict of value->label
     es = data["enrollment_status"]
     assert isinstance(es, dict)
     assert "pending" in es
@@ -75,13 +74,10 @@ def test_enrollment_status_groups_complete(auth_client):
 
     enum_values = [s.value for s in ProgramEnrollment.Status]
 
-    # No duplicates across groups
     assert len(all_grouped) == len(set(all_grouped)), "Status value appears in >1 group"
 
-    # No orphans
     orphans = set(enum_values) - set(all_grouped)
     assert not orphans, f"ProgramEnrollment.Status values not in any group: {orphans}"
 
-    # No phantom values (group references something not in enum)
     phantoms = set(all_grouped) - set(enum_values)
     assert not phantoms, f"Groups reference non-existent enum values: {phantoms}"

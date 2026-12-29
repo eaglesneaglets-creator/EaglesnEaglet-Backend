@@ -12,18 +12,12 @@ Celery is used for running background tasks like:
 import os
 from celery import Celery
 
-# Set the default Django settings module
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'eaglesneagletsbackend.settings')
 
-# Create Celery app
 app = Celery('eaglesneagletsbackend')
 
-# Load config from Django settings
-# All celery-related settings should be prefixed with CELERY_
 app.config_from_object('django.conf:settings', namespace='CELERY')
 
-# Auto-discover tasks in all installed apps
-# Celery will look for a tasks.py file in each app
 app.autodiscover_tasks()
 
 # Global task time limits — prevents hung tasks from blocking workers indefinitely

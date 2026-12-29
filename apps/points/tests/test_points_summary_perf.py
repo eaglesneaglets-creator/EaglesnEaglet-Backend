@@ -47,7 +47,7 @@ class TestSummaryCorrectness:
         u = user_factory(email='s1@t.local', role='eaglet')
         _txn(u, 30)
         _txn(u, 20)
-        cache.clear()  # txn signals may have warmed/cleared — start clean
+        cache.clear()
 
         s = PointService.get_user_points_summary(u)
         assert s['total_points'] == 50
@@ -112,5 +112,5 @@ class TestSummaryPerf:
         cache.clear()
 
         assert PointService.get_user_points_summary(u)['total_points'] == 10
-        _txn(u, 5)  # post_save signal must invalidate
+        _txn(u, 5)
         assert PointService.get_user_points_summary(u)['total_points'] == 15

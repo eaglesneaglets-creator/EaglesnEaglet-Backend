@@ -55,10 +55,8 @@ class AdminKYCListView(APIView):
         page = int(request.GET.get('page', 1))
         per_page = min(int(request.GET.get('per_page', 20)), 100)
 
-        # Build results based on role filter
         querysets = {}
 
-        # Query mentors if needed
         if role_filter in ['mentor', 'all']:
             mentor_qs = MentorKYC.objects.select_related('user').all()
 
@@ -77,7 +75,6 @@ class AdminKYCListView(APIView):
 
             querysets['mentor'] = mentor_qs
 
-        # Query mentees if needed
         if role_filter in ['mentee', 'all']:
             mentee_qs = MenteeKYC.objects.select_related('user').all()
 
@@ -131,7 +128,6 @@ class AdminKYCListView(APIView):
             serializer_class, role_display = serializer_classes[role]
             paginated.append({**serializer_class(kyc).data, 'role': role, 'role_display': role_display})
 
-        # Get summary counts using aggregate (2 queries instead of 14)
         def _get_status_counts(model):
             """Single-query aggregation for all status counts."""
             return model.objects.aggregate(
@@ -275,7 +271,6 @@ class AdminKYCStartReviewView(APIView):
                     }
                 }, status=status.HTTP_404_NOT_FOUND)
 
-        # Only transition from 'submitted' status
         if kyc.status != 'submitted':
             return Response({
                 'success': False,
@@ -355,7 +350,6 @@ class AdminKYCApproveView(APIView):
             role_display = 'Eagle (Mentor)'
             feature_access = 'mentor features'
 
-        # Check if can be approved
         if kyc.status not in ['submitted', 'under_review']:
             return Response({
                 'success': False,
@@ -369,20 +363,16 @@ class AdminKYCApproveView(APIView):
         serializer = KYCApprovalSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        # Save review notes if provided
         review_notes = serializer.validated_data.get('review_notes', '')
         if review_notes:
             kyc.review_notes = review_notes
 
-        # Approve the application
         kyc.approve(request.user)
 
-        # Auto-create a Nest for mentors if they are approved
         if role == 'mentor':
             try:
                 from apps.nests.services import NestService
                 from apps.nests.models import Nest
-                # Check if mentor already has a nest
                 if not Nest.objects.filter(eagle=kyc.user).exists():
                     nest_name = f"{kyc.user.first_name}'s Nest" if kyc.user.first_name else f"Eagle {kyc.user.id}'s Nest"
                     industry_focus = kyc.current_occupation if getattr(kyc, 'current_occupation', None) else "General"
@@ -401,7 +391,6 @@ class AdminKYCApproveView(APIView):
             except Exception as e:
                 logger.error(f"Failed to auto-create Nest for mentor {kyc.user.email}: {e}")
 
-        # Send approval notification email
         try:
             from ..tasks import send_profile_approved_email
             send_profile_approved_email.delay(str(kyc.user.id), role)
@@ -461,7 +450,6 @@ class AdminKYCRejectView(APIView):
                 }, status=status.HTTP_404_NOT_FOUND)
             serializer_class = MentorKYCDetailSerializer
 
-        # Check if can be rejected
         if kyc.status not in ['submitted', 'under_review']:
             return Response({
                 'success': False,
@@ -478,15 +466,12 @@ class AdminKYCRejectView(APIView):
         rejection_reason = serializer.validated_data['rejection_reason']
         review_notes = serializer.validated_data.get('review_notes', '')
 
-        # Reject the application
         kyc.reject(request.user, rejection_reason)
 
-        # Save internal review notes if provided
         if review_notes:
             kyc.review_notes = review_notes
             kyc.save(update_fields=['review_notes'])
 
-        # Send rejection notification email
         try:
             from ..tasks import send_profile_rejected_email
             send_profile_rejected_email.delay(str(kyc.user.id), role, rejection_reason)
@@ -544,7 +529,6 @@ class AdminKYCRequestChangesView(APIView):
                 }, status=status.HTTP_404_NOT_FOUND)
             serializer_class = MentorKYCDetailSerializer
 
-        # Check if changes can be requested
         if kyc.status not in ['submitted', 'under_review']:
             return Response({
                 'success': False,
@@ -560,10 +544,8 @@ class AdminKYCRequestChangesView(APIView):
 
         review_notes = serializer.validated_data['review_notes']
 
-        # Request changes
         kyc.request_changes(request.user, review_notes)
 
-        # Send notification email
         try:
             from ..tasks import send_profile_changes_requested_email
             send_profile_changes_requested_email.delay(str(kyc.user.id), role, review_notes)
@@ -626,7 +608,6 @@ class AdminKYCNotesView(APIView):
         timestamp = timezone.now().strftime('%Y-%m-%d %H:%M')
         author = request.user.full_name
 
-        # Append note with timestamp and author
         new_note = f"[{timestamp}] {author}: {note}"
 
         if kyc.review_notes:
@@ -683,13 +664,11 @@ class AdminDashboardStatsView(APIView):
 
         period = 'monthly' if request.query_params.get('period') == 'monthly' else 'weekly'
 
-        # User stats
         total_users = User.objects.filter(deleted_at__isnull=True).count()
         total_eagles = User.objects.filter(role='eagle', deleted_at__isnull=True).count()
         total_eaglets = User.objects.filter(role='eaglet', deleted_at__isnull=True).count()
         suspended_users = User.objects.filter(status='suspended', deleted_at__isnull=True).count()
 
-        # Mentor KYC stats
         mentor_kyc_stats = MentorKYC.objects.aggregate(
             total=Count('id'),
             pending=Count('id', filter=models.Q(status__in=['submitted', 'under_review'])),
@@ -698,7 +677,6 @@ class AdminDashboardStatsView(APIView):
             requires_changes=Count('id', filter=models.Q(status='requires_changes')),
         )
 
-        # Mentee KYC stats
         mentee_kyc_stats = MenteeKYC.objects.aggregate(
             total=Count('id'),
             pending=Count('id', filter=models.Q(status__in=['submitted', 'under_review'])),
@@ -707,15 +685,12 @@ class AdminDashboardStatsView(APIView):
             requires_changes=Count('id', filter=models.Q(status='requires_changes')),
         )
 
-        # Combined pending KYC
         total_pending_kyc = (mentor_kyc_stats['pending'] or 0) + (mentee_kyc_stats['pending'] or 0)
 
         recent_registrations = self._registrations(period)
 
-        # Recent activity (last 10 events from various sources)
         recent_activity = []
 
-        # Recent user registrations
         new_users = User.objects.filter(
             deleted_at__isnull=True
         ).order_by('-created_at')[:5]
@@ -729,7 +704,6 @@ class AdminDashboardStatsView(APIView):
                 'timestamp': u.created_at.isoformat(),
             })
 
-        # Recent KYC submissions (mentors)
         recent_mentor_kyc = MentorKYC.objects.filter(
             submitted_at__isnull=False
         ).select_related('user').order_by('-submitted_at')[:3]
@@ -743,7 +717,6 @@ class AdminDashboardStatsView(APIView):
                 'timestamp': kyc.submitted_at.isoformat(),
             })
 
-        # Recent KYC submissions (mentees)
         recent_mentee_kyc = MenteeKYC.objects.filter(
             submitted_at__isnull=False
         ).select_related('user').order_by('-submitted_at')[:3]
@@ -757,7 +730,6 @@ class AdminDashboardStatsView(APIView):
                 'timestamp': kyc.submitted_at.isoformat(),
             })
 
-        # Recent suspensions
         suspended = User.objects.filter(
             status='suspended',
             suspended_at__isnull=False
@@ -772,7 +744,6 @@ class AdminDashboardStatsView(APIView):
                 'timestamp': u.suspended_at.isoformat(),
             })
 
-        # Sort all activity by timestamp (most recent first)
         recent_activity.sort(key=lambda x: x['timestamp'], reverse=True)
         recent_activity = recent_activity[:10]
 
@@ -825,17 +796,12 @@ class AdminUserListView(APIView):
         page = max(1, int(request.GET.get('page', 1)))
         per_page = min(max(1, int(request.GET.get('per_page', 20))), 100)
 
-        # `select_related` on the KYC rows is load-bearing, not decorative:
-        # the serializer exposes `User.avatar_url`, whose fallback chain reaches
-        # for `mentor_kyc`/`mentee_kyc` (Phase 32-01). Without this, serializing
-        # a page of N users issued N extra queries — measured at 63 queries for a
-        # 20-row page, and this view allows per_page up to 100.
-        # Mirrors apps/nests/views.py:107, which already selects `eagle__mentor_kyc`.
-        # Deleted accounts are soft-deleted (deleted_at set, PII anonymized to
-        # deleted_<uuid>@deleted.invalid) so historical records that reference
-        # them stay intact. They must NOT appear in user management: the stats
-        # cards above already exclude them, so without this the table showed a
-        # ghost row and a count that disagreed with the cards.
+        # `select_related` on the KYC rows is needed: User.avatar_url falls back to
+        # `mentor_kyc`/`mentee_kyc`, so without it a page of N users runs N extra
+        # queries.
+        #
+        # Deleted accounts are only anonymized (deleted_at set), so they must be
+        # excluded here or the table would disagree with the stats cards.
         qs = User.objects.filter(deleted_at__isnull=True).select_related(
             'mentor_kyc', 'mentee_kyc'
         )
@@ -879,7 +845,6 @@ class AdminUserListView(APIView):
                 Q(last_name__icontains=search)
             )
 
-        # Validate and apply ordering
         allowed_ordering = {'created_at', '-created_at', 'first_name', '-first_name', 'email', '-email', 'last_login', '-last_login'}
         if ordering not in allowed_ordering:
             ordering = '-created_at'
@@ -940,7 +905,6 @@ class AdminSuspendUserView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Can't suspend already suspended users
         if user.status == 'suspended':
             return Response({
                 'success': False,
@@ -951,7 +915,6 @@ class AdminSuspendUserView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Validate reason
         reason = request.data.get('reason', '').strip()
         if not reason or len(reason) < 10:
             return Response({

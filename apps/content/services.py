@@ -32,10 +32,6 @@ logger = logging.getLogger(__name__)
 class ContentService:
     """Handles learning content CRUD and uploads."""
 
-    # ------------------------------------------------------------------
-    # Module CRUD
-    # ------------------------------------------------------------------
-
     @staticmethod
     @transaction.atomic
     def create_module(user, nest_id: str, data: dict) -> ContentModule:
@@ -187,7 +183,6 @@ class ContentService:
                 Q(nest_id=nest_id) | Q(nest__isnull=True)
             ).select_related("created_by", "nest").prefetch_related("items")
         elif visibility == 'all_mentees':
-            # Platform-wide fetch: all modules with all_mentees visibility across every nest.
             # Used by the Resource Center to show a global content library.
             qs = ContentModule.objects.all().select_related("created_by", "nest").prefetch_related("items")
         elif user is not None and user.role == "eaglet":
@@ -207,10 +202,6 @@ class ContentService:
             qs = qs.filter(visibility=visibility)
 
         return qs.select_related("created_by", "nest", "quiz").prefetch_related("items")
-
-    # ------------------------------------------------------------------
-    # Content Item CRUD
-    # ------------------------------------------------------------------
 
     @staticmethod
     def _store_item_files(data: dict, content_type: str) -> None:
@@ -333,10 +324,6 @@ class ContentService:
         name = f"{item.title}.{ending}" if ending else item.title
         return {"url": object_storage.presigned_get(key, download_name=name, attachment=download)}
 
-    # ------------------------------------------------------------------
-    # Assignment CRUD
-    # ------------------------------------------------------------------
-
     @staticmethod
     def create_assignment(eagle, module_id: str, data: dict) -> Assignment:
         """Create an assignment in a module (Eagle only). Kept for backward compat."""
@@ -351,7 +338,6 @@ class ContentService:
         assignment = Assignment.objects.create(module=module, **data)
         logger.info("Assignment created: %s in %s", assignment.title, module.title)
 
-        # Notify all active nest members
         ContentService._notify_nest_of_assignment(assignment, module.nest, eagle)
         return assignment
 
@@ -383,7 +369,6 @@ class ContentService:
         )
         logger.info("Standalone assignment created: %s in nest %s", assignment.title, nest.name)
 
-        # Notify all active nest members
         ContentService._notify_nest_of_assignment(assignment, nest, eagle)
         return assignment
 
@@ -411,7 +396,6 @@ class ContentService:
         ]
         if notifications:
             Notification.objects.bulk_create(notifications)
-            # Bust each eaglet's dashboard cache so recent content appears immediately
             for membership in members:
                 AnalyticsService.clear_dashboard_cache(
                     str(membership.user.id), membership.user.role
@@ -424,10 +408,6 @@ class ContentService:
 
 class ProgressService:
     """Handles content progress tracking and assignment submissions."""
-
-    # ------------------------------------------------------------------
-    # Content Progress
-    # ------------------------------------------------------------------
 
     @staticmethod
     @transaction.atomic
@@ -467,9 +447,7 @@ class ProgressService:
             progress.watch_duration_seconds, watch_duration_seconds
         )
 
-        # NOTE: the 50%-of-duration video watch-time fraud check was removed
-        # at user request. Trust the client signal; auto-award still requires
-        # the explicit Mark-as-Complete click or `ended` event.
+        # The watch-time check was removed on request: the client's signal is trusted.
 
         if progress.progress_percentage >= 100.0 and progress.status != "completed":
             progress.status = ContentProgress.Status.COMPLETED
@@ -497,13 +475,11 @@ class ProgressService:
     def get_user_progress_summary(user):
         """Dashboard summary: total, in-progress, completed counts scoped to user's Nests."""
         from .models import ContentItem, Assignment, ContentModule, AssignmentSubmission
-        
-        # Get nests the user is a member of
+
         nest_ids = NestMembership.objects.filter(
             user=user, status="active"
         ).values_list("nest_id", flat=True)
-        
-        # Base querysets scoped to user's nests + global
+
         visible_modules = ContentModule.objects.filter(
             Q(nest_id__in=nest_ids) | Q(nest__isnull=True),
             is_published=True
@@ -512,14 +488,12 @@ class ProgressService:
         visible_assignments = Assignment.objects.filter(module__in=visible_modules)
         
         qs = ContentProgress.objects.filter(user=user, content_item__in=visible_items)
-        
-        # Breakdown calculations
+
         total_videos = visible_items.filter(content_type="video").count()
         completed_videos = qs.filter(status="completed", content_item__content_type="video").count()
         
         total_assignments = visible_assignments.count()
-        
-        # FIX: Only distinct assignments with at least one submission
+
         completed_assignment_ids = set(AssignmentSubmission.objects.filter(
             user=user, assignment__in=visible_assignments
         ).values_list("assignment_id", flat=True).distinct())
@@ -528,16 +502,11 @@ class ProgressService:
 
         total_modules = visible_modules.count()
 
-        # ── Modules-completed in a single pass (audit perf hotspot fix) ──
-        # Previous version called ProgressService.get_module_completion_percentage
-        # once per module + queried module.assignments per iteration, producing
-        # an N+1 of ~4 queries per module. New version pre-aggregates everything
-        # with three queries total, regardless of module count.
+        # Everything is counted up front: asking per module would be an N+1.
         from django.db.models import Count
 
         module_ids = list(visible_modules.values_list("id", flat=True))
 
-        # Required-item counts per module
         required_per_module = dict(
             ContentItem.objects
             .filter(module_id__in=module_ids, is_required=True)
@@ -546,7 +515,6 @@ class ProgressService:
             .values_list("module_id", "c")
         )
 
-        # User's completed-required counts per module
         completed_per_module = dict(
             ContentProgress.objects
             .filter(
@@ -560,8 +528,6 @@ class ProgressService:
             .values_list("content_item__module_id", "c")
         )
 
-        # Assignments grouped by module — we only need the set per module
-        # to test against `completed_assignment_ids`.
         assignments_by_module = {}
         for asg_id, mod_id in (
             Assignment.objects
@@ -574,7 +540,6 @@ class ProgressService:
         for mod_id in module_ids:
             required = required_per_module.get(mod_id, 0)
             completed = completed_per_module.get(mod_id, 0)
-            # 100% item completion (or no required items at all)
             item_done = required == 0 or completed >= required
             if not item_done:
                 continue
@@ -653,7 +618,6 @@ class ProgressService:
         ):
             return False
 
-        # If a quiz exists, it must have been passed
         if hasattr(module, "quiz"):
             passed = module.quiz.attempts.filter(user=user, passed=True).exists()
             if not passed:
@@ -684,14 +648,12 @@ class ProgressService:
         # NOT equal to str UUIDs, causing silent cache misses on every lookup.
         module_ids = [str(mid) for mid in module_ids]
 
-        # 1. Get required item counts per module
         required_counts = ContentItem.objects.filter(
             module_id__in=module_ids, is_required=True
         ).values("module_id").annotate(total=Count("id"))
 
         required_map = {str(item["module_id"]): item["total"] for item in required_counts}
 
-        # 2. Get completed item counts per module for this user
         completed_counts = ContentProgress.objects.filter(
             user=user,
             content_item__module_id__in=module_ids,
@@ -701,27 +663,24 @@ class ProgressService:
 
         completed_map = {str(item["content_item__module_id"]): item["total"] for item in completed_counts}
 
-        # 3. Get assignment completion info (for modules with assignments)
         any_submission_ids = {
             str(mid) for mid in AssignmentSubmission.objects.filter(
                 user=user, assignment__module_id__in=module_ids
             ).values_list("assignment__module_id", flat=True).distinct()
         }
 
-        # 4. Check for any progress records (to distinguish not_started vs in_progress)
+        # Tells not_started apart from in_progress.
         any_progress_ids = {
             str(mid) for mid in ContentProgress.objects.filter(
                 user=user, content_item__module_id__in=module_ids
             ).values_list("content_item__module_id", flat=True).distinct()
         }
 
-        # 5. Pre-batch assignment existence check to avoid N+1 queries
         modules_with_assignments = {
             str(mid) for mid in Assignment.objects.filter(module_id__in=module_ids)
             .values_list("module_id", flat=True).distinct()
         }
 
-        # 6. Pre-batch quiz existence and passing-attempt checks
         modules_with_quiz = {
             str(mid) for mid in ModuleAssignment.objects.filter(module_id__in=module_ids)
             .values_list("module_id", flat=True).distinct()
@@ -734,7 +693,7 @@ class ProgressService:
             ).values_list("assignment__module_id", flat=True).distinct()
         }
 
-        # 7. Lessons finished, and required lessons at least halfway (opens the quiz)
+        # Lessons finished, and required lessons at least halfway (opens the quiz)
         counts = {
             str(row["content_item__module_id"]): row
             for row in ContentProgress.objects.filter(
@@ -753,7 +712,6 @@ class ProgressService:
             has_quiz = mid in modules_with_quiz
             quiz_passed = mid in modules_with_passing_quiz
 
-            # Calculate item-based percentage
             if total_req == 0:
                 # No required content items — completion depends on quiz or assignment.
                 if has_quiz:
@@ -792,10 +750,6 @@ class ProgressService:
         return results
 
 
-    # ------------------------------------------------------------------
-    # Assignment Submission
-    # ------------------------------------------------------------------
-
     @staticmethod
     def submissions_left(user, assignment) -> int:
         """Work sent back for revision does not use up an attempt."""
@@ -825,19 +779,16 @@ class ProgressService:
         if not assignment_nest:
             raise ValidationError({"assignment": "This assignment is not associated with a nest."})
 
-        # Verify membership
         if not NestMembership.objects.filter(
             nest=assignment_nest, user=user, status="active"
         ).exists():
             raise PermissionDenied("You must be a Nest member to submit assignments.")
 
-        # Check submission limit
         if ProgressService.submissions_left(user, assignment) <= 0:
             raise ValidationError(
                 {"assignment": f"Maximum of {assignment.max_submissions} submissions allowed."}
             )
 
-        # Check due date
         if assignment.due_date and timezone.now() > assignment.due_date:
             raise ValidationError({"assignment": "This assignment is past due."})
 
@@ -859,7 +810,7 @@ class ProgressService:
         except AssignmentSubmission.DoesNotExist:
             raise NotFound("Submission not found.")
 
-        # Verify the submission belongs to the assignment in the URL path (H8).
+        # Verify the submission belongs to the assignment in the URL path.
         if assignment_id and str(submission.assignment_id) != str(assignment_id):
             raise NotFound("Submission not found.")
 
@@ -882,7 +833,6 @@ class ProgressService:
 
         logger.info("Submission graded: %s", submission_id)
 
-        # Award gamification points to the eaglet whose work was graded
         if submission.user.role == "eaglet" and not returned:
             from apps.points.services import PointService
             award_nest = submission.assignment.nest or (

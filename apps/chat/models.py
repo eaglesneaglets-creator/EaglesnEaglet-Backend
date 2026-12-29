@@ -81,7 +81,6 @@ class Message(SoftDeleteMixin, TimestampMixin, models.Model):
 
     def __str__(self):
         return f"Message({self.id}) in {self.conversation_id}"
-    # No soft_delete() override — SoftDeleteMixin.soft_delete() is sufficient.
 
 
 class MessageRead(models.Model):

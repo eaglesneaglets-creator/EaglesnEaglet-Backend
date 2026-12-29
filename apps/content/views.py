@@ -70,9 +70,7 @@ class ContentModuleViewSet(ViewSet):
         serializer = ContentModuleListSerializer(page, many=True, context={"request": request})
         data = serializer.data
 
-        # If Eaglet, inject user-specific progress in one batch (Fixes N+1)
         if request.user.role == "eaglet":
-            # Get progress for all modules in this page in one query
             module_ids = [m["id"] for m in data]
             progress_map = ProgressService.get_bulk_module_progress(request.user, module_ids)
             
@@ -394,7 +392,6 @@ class AssignmentViewSet(ViewSet):
         if not file:
             raise ValidationError({"file": "A file is required to submit this assignment."})
 
-        # Validated upload — MIME + size gated per audit P1 #9.
         from core.storage import upload_validated
         result = upload_validated(file, context="assignment_submission")
         file_url = result.get("secure_url") or result.get("url")

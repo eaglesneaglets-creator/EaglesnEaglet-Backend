@@ -21,10 +21,6 @@ from apps.users.models import MentorKYC
 User = get_user_model()
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
 @pytest.fixture
 def superadmin(db):
     return User.objects.create_user(
@@ -86,10 +82,6 @@ def super_client(superadmin):
     return c
 
 
-# ---------------------------------------------------------------------------
-# AC-1: list + filters + permission
-# ---------------------------------------------------------------------------
-
 @pytest.mark.django_db
 def test_superadmin_lists_all_nests(super_client, nest):
     resp = super_client.get("/api/v1/admin/nests/")
@@ -120,10 +112,6 @@ def test_non_superadmin_forbidden(plain_admin, eaglet, nest):
         assert c.get("/api/v1/admin/nests/").status_code == 403
 
 
-# ---------------------------------------------------------------------------
-# AC-2: detail
-# ---------------------------------------------------------------------------
-
 @pytest.mark.django_db
 def test_nest_detail_includes_members_content_activity(super_client, nest, eaglet):
     NestMembership.objects.create(nest=nest, user=eaglet, status="active")
@@ -135,10 +123,6 @@ def test_nest_detail_includes_members_content_activity(super_client, nest, eagle
     assert any(c["title"] == "Ethics.pdf" for c in d["shared_content"])
     assert "recent_activity" in d
 
-
-# ---------------------------------------------------------------------------
-# AC-3: activity recording via signals
-# ---------------------------------------------------------------------------
 
 @pytest.mark.django_db
 def test_activity_recorded_on_join_post_content(super_client, nest, eaglet):
@@ -155,10 +139,6 @@ def test_activity_recorded_on_join_post_content(super_client, nest, eaglet):
     assert resp.status_code == 200
     assert len(resp.json()["data"]) >= 3
 
-
-# ---------------------------------------------------------------------------
-# AC-4: create-on-behalf
-# ---------------------------------------------------------------------------
 
 @pytest.mark.django_db
 def test_create_on_behalf_happy(super_client, approved_eagle):
@@ -193,10 +173,6 @@ def test_create_on_behalf_rejects_unapproved_kyc(super_client, eagle):
     assert "KYC" in str(resp.content) or "kyc" in str(resp.content).lower()
 
 
-# ---------------------------------------------------------------------------
-# AC-5: archive + remove member
-# ---------------------------------------------------------------------------
-
 @pytest.mark.django_db
 def test_archive_nest(super_client, nest):
     resp = super_client.patch(f"/api/v1/admin/nests/{nest.id}/archive/")
@@ -204,7 +180,6 @@ def test_archive_nest(super_client, nest):
     nest.refresh_from_db()
     assert nest.is_active is False
     assert NestActivity.objects.filter(nest=nest, action_type="nest_archived").exists()
-    # Archived nest no longer appears in the default (non-archived) list.
     listing = super_client.get("/api/v1/admin/nests/").json()["data"]
     assert str(nest.id) not in [n["id"] for n in listing]
 
@@ -226,24 +201,19 @@ def test_cannot_remove_nest_owner(super_client, nest):
     assert resp.status_code == 400
 
 
-# ---------------------------------------------------------------------------
-# Shared Content aggregation (bug fix): resource library + post attachments +
-# inline links — not just NestResource.
-# ---------------------------------------------------------------------------
+# Shared content = resource library + post attachments + inline links, not
+# just NestResource.
 
 @pytest.mark.django_db
 def test_shared_content_merges_resources_attachments_and_links(super_client, nest):
-    # 1) formal resource-library upload
     NestResource.objects.create(
         nest=nest, title="Ethics.pdf", file_url="https://cdn/ethics.pdf",
         uploaded_by=nest.eagle,
     )
-    # 2) a post carrying a file attachment
     NestPost.objects.create(
         nest=nest, author=nest.eagle, content="Morning devotion notes",
         attachment_url="https://cdn/notes.png", attachment_type="image",
     )
-    # 3) a post with an inline link in the body
     NestPost.objects.create(
         nest=nest, author=nest.eagle,
         content="Great read here https://example.com/article on stewardship",
@@ -259,7 +229,6 @@ def test_shared_content_merges_resources_attachments_and_links(super_client, nes
     assert by_url["https://cdn/ethics.pdf"]["kind"] == "resource"
     assert by_url["https://cdn/notes.png"]["kind"] == "attachment"
     assert by_url["https://example.com/article"]["kind"] == "link"
-    # unified shape present on every row
     for c in content:
         assert set(c) >= {"kind", "title", "url", "content_type", "shared_by", "created_at"}
 
@@ -270,10 +239,6 @@ def test_shared_content_empty_when_nothing_shared(super_client, nest):
     assert resp.json()["data"]["shared_content"] == []
 
 
-# ---------------------------------------------------------------------------
-# Backfill command (bug fix): reconstruct history + idempotent re-run.
-# ---------------------------------------------------------------------------
-
 @pytest.mark.django_db
 def test_backfill_reconstructs_activity_and_is_idempotent(nest, eaglet):
     from django.core.management import call_command
@@ -283,12 +248,11 @@ def test_backfill_reconstructs_activity_and_is_idempotent(nest, eaglet):
     NestResource.objects.create(
         nest=nest, title="Slides.pdf", file_url="https://cdn/s.pdf", uploaded_by=nest.eagle,
     )
-    # Simulate PRE-27-01 history: wipe the signal-created audit rows so this
-    # nest looks like one whose activity was never recorded.
+    # Wipe the signal-created audit rows so this nest looks like one whose
+    # activity was never recorded.
     NestActivity.objects.filter(nest=nest).delete()
     assert NestActivity.objects.filter(nest=nest).count() == 0
 
-    # Backfill reconstructs all three from the surviving source rows.
     call_command("backfill_nest_activity", "--nest", str(nest.id))
     after_first = NestActivity.objects.filter(nest=nest).count()
     assert after_first == 3
@@ -296,7 +260,6 @@ def test_backfill_reconstructs_activity_and_is_idempotent(nest, eaglet):
     assert NestActivity.objects.filter(nest=nest, action_type="post_created").exists()
     assert NestActivity.objects.filter(nest=nest, action_type="content_shared").exists()
 
-    # Re-run: source_ref dedup → no duplicates.
     call_command("backfill_nest_activity", "--nest", str(nest.id))
     assert NestActivity.objects.filter(nest=nest).count() == 3
 
@@ -312,12 +275,10 @@ def test_backfill_does_not_double_log_signal_recorded_rows(nest, eaglet):
     NestResource.objects.create(
         nest=nest, title="Recent.pdf", file_url="https://cdn/r.pdf", uploaded_by=nest.eagle,
     )
-    # Signals fired → 1 post_created + 1 content_shared already exist.
     assert NestActivity.objects.filter(nest=nest, action_type="post_created").count() == 1
     assert NestActivity.objects.filter(nest=nest, action_type="content_shared").count() == 1
 
     call_command("backfill_nest_activity", "--nest", str(nest.id))
 
-    # Still exactly one of each — no double-log.
     assert NestActivity.objects.filter(nest=nest, action_type="post_created").count() == 1
     assert NestActivity.objects.filter(nest=nest, action_type="content_shared").count() == 1

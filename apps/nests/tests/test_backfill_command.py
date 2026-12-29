@@ -123,11 +123,9 @@ class TestBackfillCommand:
         ProgramEnrollment.objects.create(
             program=prog, mentee=eaglet, status=ProgramEnrollment.Status.ACTIVE,
         )
-        # NestMembership auto-created by enrollment signal — no manual insert needed.
         _run()
         assert ProgramEnrollment.objects.filter(mentee=eaglet).count() == 1
 
     def test_chunk_size_honored(self, db, nest):
-        # Just ensure no crash with chunk-size override
         _run("--chunk-size", "1")
         assert Program.objects.filter(nest=nest).exists()

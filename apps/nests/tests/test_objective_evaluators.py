@@ -31,11 +31,6 @@ from apps.points.models import PointTransaction
 User = get_user_model()
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def eagle(db):
     return User.objects.create_user(
@@ -75,11 +70,6 @@ def enrollment(db, program, eaglet):
     )
 
 
-# ---------------------------------------------------------------------------
-# modules_completed
-# ---------------------------------------------------------------------------
-
-
 class TestModulesCompletedEvaluator:
     def test_counts_modules_with_all_items_completed(self, db, enrollment, nest, eagle, eaglet):
         m1 = ContentModule.objects.create(title="M1", nest=nest, created_by=eagle)
@@ -111,11 +101,6 @@ class TestModulesCompletedEvaluator:
         assert res["current"] == 0 and res["is_met"] is False
 
 
-# ---------------------------------------------------------------------------
-# assignments_passed
-# ---------------------------------------------------------------------------
-
-
 class TestAssignmentsPassedEvaluator:
     def test_counts_graded_submissions(self, db, enrollment, nest, eaglet):
         a = Assignment.objects.create(title="A1", description="x", nest=nest)
@@ -138,11 +123,6 @@ class TestAssignmentsPassedEvaluator:
         )
         res = get_evaluator("assignments_passed").progress(enrollment, {"target": 1, "config": {}})
         assert res["current"] == 0
-
-
-# ---------------------------------------------------------------------------
-# points_earned
-# ---------------------------------------------------------------------------
 
 
 class TestPointsEarnedEvaluator:
@@ -171,11 +151,6 @@ class TestPointsEarnedEvaluator:
         assert res["current"] == 10
 
 
-# ---------------------------------------------------------------------------
-# posts_count
-# ---------------------------------------------------------------------------
-
-
 class TestPostsCountEvaluator:
     def test_counts_only_posts_in_enrollment_nest(self, db, enrollment, nest, eagle, eaglet):
         other_eagle = User.objects.create_user(
@@ -188,11 +163,6 @@ class TestPostsCountEvaluator:
         NestPost.objects.create(nest=other_nest, author=eaglet, content="p3")
         res = get_evaluator("posts_count").progress(enrollment, {"target": 2, "config": {}})
         assert res["current"] == 2 and res["is_met"] is True
-
-
-# ---------------------------------------------------------------------------
-# streak_days
-# ---------------------------------------------------------------------------
 
 
 class TestStreakDaysEvaluator:
@@ -211,11 +181,6 @@ class TestStreakDaysEvaluator:
             NestPost.objects.filter(pk=p.pk).update(created_at=base + timedelta(days=i))
         res = get_evaluator("streak_days").progress(enrollment, {"target": 3, "config": {}})
         assert res["current"] == 2 and res["is_met"] is False
-
-
-# ---------------------------------------------------------------------------
-# Registry + evaluate_enrollment
-# ---------------------------------------------------------------------------
 
 
 class TestRegistryAndAggregate:

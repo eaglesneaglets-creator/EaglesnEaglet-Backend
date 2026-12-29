@@ -47,7 +47,7 @@ class TestConversation:
     def test_conversation_has_uuid_pk(self, eagle, eaglet):
         conv = Conversation.objects.create(conversation_type="direct")
         conv.participants.set([eagle, eaglet])
-        assert str(conv.id)  # UUID stringifies
+        assert str(conv.id)
 
 
 class TestMessage:
@@ -63,9 +63,7 @@ class TestMessage:
         conv.participants.set([eagle, eaglet])
         msg = Message.objects.create(conversation=conv, sender=eagle, content="Hi")
         msg.soft_delete()
-        # Default manager excludes soft-deleted
         assert Message.objects.filter(id=msg.id).count() == 0
-        # all_objects includes it
         assert Message.all_objects.filter(id=msg.id).count() == 1
 
     def test_message_sender_null_on_user_delete(self, db, eagle, eaglet):

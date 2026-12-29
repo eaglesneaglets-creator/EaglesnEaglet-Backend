@@ -44,13 +44,11 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
             await self.close(code=WS_UNAUTHENTICATED)
             return
 
-        # Verify the user is a participant in this conversation
         is_participant = await self._is_participant(user, self.conversation_id)
         if not is_participant:
             await self.close(code=4003)
             return
 
-        # Gate eaglet WS connections behind active program enrollment (plan 14-03).
         if not await self._has_active_program(user):
             await self.close(code=4004)
             return
@@ -105,8 +103,6 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
     async def chat_message(self, event):
         """Handler invoked by channel_layer.group_send — broadcasts to WS client."""
         await self.send_json(event["data"])
-
-    # ── Handlers ───────────────────────────────────────────────────────────
 
     async def _handle_send_message(self, raw_content: str):
         # SECURITY: Enforce message length limit to prevent DoS via DB bloat.
@@ -184,8 +180,6 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
             )
         except Exception:
             pass  # Read receipt failure is non-critical
-
-    # ── Auth helpers ────────────────────────────────────────────────────────
 
     # Token reading + user resolution live in core.ws_auth so this consumer and
     # NotificationConsumer cannot drift apart on account-state checks.

@@ -60,7 +60,6 @@ class CorsOriginValidator:
 
 
 application = ProtocolTypeRouter({
-    # Django's standard HTTP request handling
     "http": get_asgi_application(),
     # WebSocket connections — validated against CORS_ALLOWED_ORIGINS, then JWT-authenticated
     "websocket": CorsOriginValidator(

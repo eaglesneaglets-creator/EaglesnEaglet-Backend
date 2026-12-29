@@ -15,7 +15,6 @@ from .views import (
     ModuleQuizViewSet,
 )
 
-# Top-level content routes
 router = DefaultRouter()
 router.register(r"modules", ContentModuleViewSet, basename="module")
 router.register(r"assignments", AssignmentViewSet, basename="assignment")
@@ -27,7 +26,6 @@ item_detail = ContentItemViewSet.as_view({"get": "retrieve", "patch": "partial_u
 
 item_file = ContentItemViewSet.as_view({"get": "file"})
 
-# Quiz routes under /modules/{module_pk}/quiz/
 quiz_root = ModuleQuizViewSet.as_view({"get": "retrieve", "post": "create", "delete": "destroy"})
 quiz_attempt = ModuleQuizViewSet.as_view({"post": "attempt"})
 quiz_attempts = ModuleQuizViewSet.as_view({"get": "attempts"})

@@ -141,6 +141,5 @@ class AdminNestCreateSerializer(serializers.Serializer):
 
     def to_internal_value(self, data):
         validated = super().to_internal_value(data)
-        # Swap eagle_id (now a User instance) into the `eagle` key the service expects.
         validated["eagle"] = validated.pop("eagle_id")
         return validated

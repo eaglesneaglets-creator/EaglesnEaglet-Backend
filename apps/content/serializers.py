@@ -21,10 +21,6 @@ from .models import (
 )
 
 
-# ---------------------------------------------------------------------------
-# Content Module
-# ---------------------------------------------------------------------------
-
 class ContentItemSerializer(serializers.ModelSerializer):
     """Read-only content item representation."""
 
@@ -109,10 +105,6 @@ class ContentModuleCreateSerializer(serializers.Serializer):
     thumbnail = serializers.ImageField(required=False, allow_null=True)
 
 
-# ---------------------------------------------------------------------------
-# Content Item
-# ---------------------------------------------------------------------------
-
 class ContentItemCreateSerializer(serializers.Serializer):
     """Write serializer for adding a content item."""
 
@@ -131,10 +123,6 @@ class ContentItemCreateSerializer(serializers.Serializer):
     is_required = serializers.BooleanField(default=True)
     thumbnail = serializers.ImageField(required=False, allow_null=True)
 
-
-# ---------------------------------------------------------------------------
-# Assignment
-# ---------------------------------------------------------------------------
 
 class AssignmentSerializer(serializers.ModelSerializer):
     """Read-only assignment representation."""
@@ -214,10 +202,6 @@ class AssignmentUpdateSerializer(serializers.ModelSerializer):
             "max_submissions", "allowed_file_types",
         ]
 
-
-# ---------------------------------------------------------------------------
-# Module Quiz
-# ---------------------------------------------------------------------------
 
 class ModuleQuestionSerializer(serializers.ModelSerializer):
     """Read-only question (strips correct_option for eaglets)."""
@@ -317,10 +301,6 @@ class QuizSubmitSerializer(serializers.Serializer):
     )
 
 
-# ---------------------------------------------------------------------------
-# Progress
-# ---------------------------------------------------------------------------
-
 class ContentProgressSerializer(serializers.ModelSerializer):
     """Read-only progress representation."""
 
@@ -363,10 +343,6 @@ class ProgressSummarySerializer(serializers.Serializer):
     total_modules = serializers.IntegerField()
     breakdown = BreakdownSerializer()
 
-
-# ---------------------------------------------------------------------------
-# Assignment Submission
-# ---------------------------------------------------------------------------
 
 class AssignmentMinimalSerializer(serializers.ModelSerializer):
     nest_name = serializers.SerializerMethodField()

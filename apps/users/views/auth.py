@@ -34,17 +34,6 @@ from ..serializers import (
 )
 
 
-# =============================================================================
-# COOKIE HELPERS — JWT httpOnly cookie management
-# =============================================================================
-
-# AUTHENTICATION VIEWS
-# =============================================================================
-
-# =============================================================================
-# COOKIE HELPERS — JWT httpOnly cookie management
-# =============================================================================
-
 def _set_auth_cookies(response, access_token: str, refresh_token: str = None) -> None:
     """
     Attach JWT tokens as httpOnly cookies to a DRF Response.
@@ -120,10 +109,8 @@ class RegisterView(APIView):
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
 
-        # Track email sending status
         email_sent = False
 
-        # Try to send verification email
         try:
             from ..tasks import send_verification_email
 
@@ -136,7 +123,6 @@ class RegisterView(APIView):
                 send_verification_email.delay(str(user.id), raw_token)
                 email_sent = True
             except Exception as celery_error:
-                # Celery not available, try synchronous send
                 logger.warning(f"Celery not available, trying sync email: {celery_error}")
                 try:
                     send_verification_email(str(user.id), raw_token)
@@ -172,7 +158,6 @@ class LoginView(TokenObtainPairView):
         try:
             response = super().post(request, *args, **kwargs)
 
-            # Wrap response in standard format
             if response.status_code == 200:
                 # Extract tokens before removing them from the response body.
                 # Tokens are delivered via httpOnly cookies — never in the JSON body.
@@ -191,7 +176,6 @@ class LoginView(TokenObtainPairView):
                 return api_response
             return response
         except serializers.ValidationError as e:
-            # Extract the error message from the ValidationError
             detail = e.detail
             if isinstance(detail, dict):
                 message = detail.get('detail', ['Invalid credentials.'])
@@ -232,8 +216,6 @@ class LogoutView(APIView):
 
     def post(self, request):
         try:
-            # Read refresh token from httpOnly cookie first, fall back to request body
-            # for API clients that still send it in the body.
             refresh_token_str = (
                 request.COOKIES.get('refresh_token')
                 or request.data.get('refresh')
@@ -275,7 +257,7 @@ class CustomTokenRefreshView(TokenRefreshView):
     # valid refresh_token (httpOnly cookie) — no access token is present.
     permission_classes = [AllowAny]
     authentication_classes = []  # Skip JWT auth — we read the refresh cookie ourselves
-    throttle_classes = [RefreshRateThrottle]  # Phase 26-01: cap refresh-token abuse
+    throttle_classes = [RefreshRateThrottle]  # Cap refresh-token abuse
 
     def post(self, request, *args, **kwargs):
         if request.COOKIES.get('refresh_token'):
@@ -336,10 +318,6 @@ class CustomTokenRefreshView(TokenRefreshView):
                 }
             }, status=status.HTTP_401_UNAUTHORIZED)
 
-
-# =============================================================================
-# EMAIL VERIFICATION VIEWS
-# =============================================================================
 
 class EmailVerificationView(APIView):
     """
@@ -418,10 +396,8 @@ class ResendVerificationView(APIView):
                     }
                 }, status=status.HTTP_400_BAD_REQUEST)
 
-            # Generate new token; capture raw value to pass to the Celery task.
             raw_token = user.generate_email_verification_token()
 
-            # Send verification email asynchronously
             try:
                 from ..tasks import send_verification_email
                 send_verification_email.delay(str(user.id), raw_token)
@@ -433,16 +409,11 @@ class ResendVerificationView(APIView):
                 'message': 'Verification email sent. Please check your inbox.'
             })
         except User.DoesNotExist:
-            # Don't reveal if email exists or not
             return Response({
                 'success': True,
                 'message': 'If this email exists, a verification email has been sent.'
             })
 
-
-# =============================================================================
-# PASSWORD MANAGEMENT VIEWS
-# =============================================================================
 
 class PasswordResetRequestView(APIView):
     """
@@ -464,7 +435,6 @@ class PasswordResetRequestView(APIView):
             user = User.objects.get(email=email)
             raw_token = user.generate_password_reset_token()
 
-            # Send password reset email asynchronously
             try:
                 from ..tasks import send_password_reset_email
                 send_password_reset_email.delay(str(user.id), raw_token)
@@ -496,8 +466,6 @@ class PasswordResetConfirmView(APIView):
         new_password = serializer.validated_data['new_password']
 
         try:
-            # DB stores SHA-256 hash of the token (not the raw value), so we
-            # must hash the incoming token before querying.
             user = User.objects.get(
                 password_reset_token=User._hash_token(token),
             )
@@ -561,10 +529,6 @@ class PasswordChangeView(APIView):
         return response
 
 
-# =============================================================================
-# CURRENT USER VIEW
-# =============================================================================
-
 class CurrentUserView(APIView):
     """
     Get or update current authenticated user.
@@ -579,19 +543,16 @@ class CurrentUserView(APIView):
         user = request.user
         data = UserSerializer(user).data
 
-        # Include KYC status for Eagles
         if user.is_eagle:
             kyc = getattr(user, 'mentor_kyc', None)
             if kyc:
                 data['kyc_status'] = kyc.status
                 data['kyc_completion'] = kyc.completion_percentage
             else:
-                # Fallback to direct query if not prefetched
                 kyc = MentorKYC.objects.filter(user=user).first()
                 data['kyc_status'] = kyc.status if kyc else None
                 data['kyc_completion'] = kyc.completion_percentage if kyc else 0
 
-        # Include profile status for Eaglets
         if user.is_eaglet:
             profile = getattr(user, 'eaglet_profile', None)
             if profile:
@@ -602,8 +563,6 @@ class CurrentUserView(APIView):
                 data['profile_completeness'] = profile.profile_completeness if profile else 0
                 data['onboarding_completed'] = profile.onboarding_completed if profile else False
 
-            # Mentor-application status (plan 16-01): lets the FE render the
-            # "Apply to mentor" CTA + current application state without extra calls.
             from ..models_mentor_app import MentorApplication
             from ..services import mentor_application as mentor_app_svc
 
@@ -616,15 +575,9 @@ class CurrentUserView(APIView):
             data['mentor_application_eligible'] = mentor_app_svc.is_eligible(user)
             data['mentor_application_status'] = latest_app.status if latest_app else None
 
-            # Program access status (plan 14-02): everything FE needs to render
-            # lock states without extra requests.
             from apps.nests.services import EnrollmentService
             data['access_status'] = EnrollmentService.access_status_for(user)
 
-        # Admin role state (plan 18-01) — drives Settings → Account section
-        # AND the first-promotion "land in admin mode" reveal in the
-        # role-switcher. Shown for everyone (mentee, mentor, admin) so the
-        # FE never has to special-case missing keys.
         from apps.users.models_admin import AdminRoleRequest
         from apps.users.services.admin_role import first_admin_session_key
         from django.core.cache import cache
@@ -677,11 +630,6 @@ class CurrentUserView(APIView):
             'success': True,
             'data': serializer.data
         })
-
-
-# =============================================================================
-# MENTOR KYC VIEWS
-# =============================================================================
 
 
 class CompletedToursView(APIView):

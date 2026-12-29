@@ -84,11 +84,6 @@ def auth_client():
     return _c
 
 
-# ---------------------------------------------------------------------------
-# Auth/permission guards
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.django_db
 def test_unauthenticated_rejected(auth_client):
     resp = auth_client().get(URL)
@@ -109,7 +104,6 @@ def test_eagle_forbidden(auth_client, eagle_user):
 
 @pytest.mark.django_db
 def test_scoped_platform_admin_forbidden(auth_client, scoped_platform_admin):
-    # Level config is superadmin-only; a scoped (dual-role) admin is denied.
     resp = auth_client(scoped_platform_admin).get(URL)
     assert resp.status_code == 403
 
@@ -122,11 +116,6 @@ def test_admin_can_list(auth_client, admin_user):
     assert len(rows) == 5
     assert [r["level"] for r in rows] == [1, 2, 3, 4, 5]
     assert rows[4]["unlocks_mentor_application"] is True
-
-
-# ---------------------------------------------------------------------------
-# Bulk update happy paths
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.django_db
@@ -150,11 +139,6 @@ def test_admin_update_description(auth_client, admin_user):
     resp = auth_client(admin_user).patch(URL, payload, format="json")
     assert resp.status_code == status.HTTP_200_OK
     assert MenteeLevelConfig.objects.get(level=1).description == "Brand new mentee."
-
-
-# ---------------------------------------------------------------------------
-# Bulk update validation
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.django_db

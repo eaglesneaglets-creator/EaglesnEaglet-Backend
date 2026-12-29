@@ -112,7 +112,6 @@ class PaystackService:
         # Normalise: SDK may return an object or a dict
         if isinstance(data, dict):
             return data
-        # Object with attributes — convert to dict for consistent downstream use
         return {
             "status": getattr(data, "status", None),
             "id": getattr(data, "id", None),

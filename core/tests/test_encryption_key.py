@@ -23,8 +23,6 @@ from core.fields import require_encryption_key
 NATIONAL_ID = "GHA-123456789-0"
 
 
-# ── Startup guard ──────────────────────────────────────────────────────────
-
 def test_guard_accepts_a_valid_fernet_key():
     key = Fernet.generate_key().decode()
     assert require_encryption_key(key) == key
@@ -50,8 +48,6 @@ def test_guard_never_echoes_the_key_in_its_error():
         require_encryption_key(bad)
     assert bad not in str(exc.value)
 
-
-# ── Backfill command ───────────────────────────────────────────────────────
 
 def _raw(model, pk):
     """The value as stored in the database, bypassing the field's decryption."""
@@ -88,7 +84,6 @@ def test_backfill_encrypts_existing_plaintext_rows(plaintext_rows, settings):
         stored = _raw(model, row.pk)
         assert stored != NATIONAL_ID, "still plaintext at rest"
         assert NATIONAL_ID not in stored
-        # ...and the application still reads back the original value.
         assert model.objects.get(pk=row.pk).national_id_number == NATIONAL_ID
 
 
@@ -101,7 +96,6 @@ def test_backfill_is_idempotent(plaintext_rows, settings):
     first = _raw(MenteeKYC, mentee.pk)
     call_command("reencrypt_national_ids")
 
-    # Already-encrypted rows are left untouched, not double-encrypted.
     assert _raw(MenteeKYC, mentee.pk) == first
     assert MenteeKYC.objects.get(pk=mentee.pk).national_id_number == NATIONAL_ID
 

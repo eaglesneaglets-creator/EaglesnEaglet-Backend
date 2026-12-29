@@ -24,11 +24,6 @@ from apps.points.models import PointTransaction
 User = get_user_model()
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-
 _DEFAULTS = [
     (1, "Hatchling", 0, False),
     (2, "Fledgling", 100, False),
@@ -98,11 +93,6 @@ def _award(user, points, days_ago):
     return txn
 
 
-# ---------------------------------------------------------------------------
-# Role gating + baseline
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.django_db
 def test_non_eaglet_returns_zero_block(eagle):
     out = compute_level(eagle)
@@ -138,11 +128,6 @@ def test_rejected_enrollment_does_not_qualify(eaglet, program):
     assert out["current_level"] == 0
 
 
-# ---------------------------------------------------------------------------
-# Threshold transitions
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.django_db
 def test_active_enrollment_below_first_threshold(eaglet, program):
     _enrollment(program, eaglet, ProgramEnrollment.Status.ACTIVE)
@@ -175,11 +160,6 @@ def test_reaches_level_5_sets_mentor_eligible(eaglet, program):
     assert out["next_level"] is None
     assert out["points_to_next"] is None
     assert out["mentor_eligible"] is True
-
-
-# ---------------------------------------------------------------------------
-# Lifetime carry-forward
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.django_db
@@ -235,12 +215,7 @@ def test_overlapping_windows_no_double_count(eaglet, nest):
     _enrollment(p2, eaglet, ProgramEnrollment.Status.ACTIVE, started_offset_days=-10)
     _award(eaglet, 100, days_ago=8)  # in BOTH windows (overlap)
     out = compute_level(eaglet)
-    assert out["points_total"] == 100  # not 200
-
-
-# ---------------------------------------------------------------------------
-# Released / opted-out qualify; rejected/pending do not
-# ---------------------------------------------------------------------------
+    assert out["points_total"] == 100
 
 
 @pytest.mark.django_db
@@ -263,11 +238,6 @@ def test_opted_out_enrollment_qualifies(eaglet, program):
     _award(eaglet, 100, days_ago=20)
     out = compute_level(eaglet)
     assert out["current_level"] == 2
-
-
-# ---------------------------------------------------------------------------
-# Edge: no MenteeLevelConfig rows (defensive)
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.django_db

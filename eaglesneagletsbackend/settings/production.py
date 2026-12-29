@@ -13,7 +13,6 @@ from sentry_sdk.integrations.django import DjangoIntegration
 from sentry_sdk.integrations.redis import RedisIntegration
 from sentry_sdk.integrations.celery import CeleryIntegration
 
-# SECURITY: Must be set via environment variable
 SECRET_KEY = config('SECRET_KEY')
 
 # SECURITY: field-level encryption for KYC national IDs. Fail closed, like
@@ -47,12 +46,8 @@ if not any(h for h in ALLOWED_HOSTS if h not in ('healthcheck.railway.app', '.up
     )
 
 
-# =============================================================================
-# DATABASE - PostgreSQL with Connection Pooling
-# =============================================================================
-# Railway (and most PaaS providers) inject DATABASE_URL as a single connection
-# string. We parse it first; individual DB_* vars are the fallback for
-# environments that configure the connection piece-by-piece.
+# Railway injects DATABASE_URL as a single connection string; the individual
+# DB_* vars are the fallback for environments that set it piece by piece.
 _database_url = config('DATABASE_URL', default=None)
 
 # Persistent connections must be OFF under ASGI (we serve with Daphne).
@@ -114,13 +109,7 @@ if _DB_POOL_MAX:
         'timeout': 30,
     }
 
-# Database connection pooling with pgBouncer (if using)
-# DATABASES['default']['OPTIONS']['options'] = '-c search_path=public'
 
-
-# =============================================================================
-# REDIS CACHE - Production Configuration
-# =============================================================================
 CACHES = {
     'default': {
         'BACKEND': 'django_redis.cache.RedisCache',
@@ -146,14 +135,10 @@ CACHES = {
     },
 }
 
-# Use Redis for sessions
 SESSION_ENGINE = 'django.contrib.sessions.backends.cache'
 SESSION_CACHE_ALIAS = 'sessions'
 
 
-# =============================================================================
-# CHANNEL LAYERS - WebSocket
-# =============================================================================
 CHANNEL_LAYERS = {
     'default': {
         'BACKEND': 'channels_redis.core.RedisChannelLayer',
@@ -166,9 +151,6 @@ CHANNEL_LAYERS = {
 }
 
 
-# =============================================================================
-# CELERY - Background Tasks
-# =============================================================================
 CELERY_BROKER_URL = config('REDIS_URL', default='redis://localhost:6379')
 CELERY_RESULT_BACKEND = config('REDIS_URL', default='redis://localhost:6379')
 CELERY_TASK_ALWAYS_EAGER = False
@@ -177,11 +159,6 @@ CELERY_TASK_ACKS_LATE = True
 CELERY_TASK_REJECT_ON_WORKER_LOST = True
 
 
-# =============================================================================
-# SECURITY SETTINGS - PRODUCTION HARDENED
-# =============================================================================
-
-# HTTPS Settings
 SECURE_SSL_REDIRECT = True
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 # Exempt the health check endpoint from SSL redirect so Railway's internal
@@ -189,12 +166,10 @@ SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 # instead of a 301, which would cause the healthcheck to fail.
 SECURE_REDIRECT_EXEMPT = [r'^api/v1/health/$']
 
-# HSTS (HTTP Strict Transport Security)
 SECURE_HSTS_SECONDS = 31536000  # 1 year
 SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 SECURE_HSTS_PRELOAD = True
 
-# Cookie Security
 SESSION_COOKIE_SECURE = True
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = 'Lax'
@@ -214,15 +189,11 @@ CSRF_TRUSTED_ORIGINS = config('CSRF_TRUSTED_ORIGINS', cast=Csv(), default='')
 # single-host / localhost deploys, where the cookie is host-scoped.
 AUTH_COOKIE_DOMAIN = config('AUTH_COOKIE_DOMAIN', default='') or None
 
-# Content Security
 SECURE_CONTENT_TYPE_NOSNIFF = True
-# SECURE_BROWSER_XSS_FILTER removed — deprecated; CSP in SecurityHeadersMiddleware provides protection
 X_FRAME_OPTIONS = 'DENY'
 
-# Referrer Policy
 SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
 
-# Permissions Policy
 PERMISSIONS_POLICY = {
     'geolocation': [],
     'microphone': [],
@@ -230,17 +201,11 @@ PERMISSIONS_POLICY = {
 }
 
 
-# =============================================================================
-# CORS SETTINGS - Production
-# =============================================================================
 CORS_ALLOWED_ORIGINS = config('CORS_ALLOWED_ORIGINS', cast=Csv(), default='')
 CORS_ALLOW_CREDENTIALS = True
 CORS_EXPOSE_HEADERS = ['Content-Disposition']
 
 
-# =============================================================================
-# EMAIL CONFIGURATION
-# =============================================================================
 EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
 EMAIL_HOST = config('EMAIL_HOST', default='smtp.gmail.com')
 EMAIL_PORT = config('EMAIL_PORT', cast=int, default=587)
@@ -253,20 +218,14 @@ DEFAULT_FROM_EMAIL = config('DEFAULT_FROM_EMAIL', default='noreply@eaglesneaglet
 SERVER_EMAIL = config('SERVER_EMAIL', default='errors@eaglesneaglets.com')
 
 
-# =============================================================================
-# STATIC & MEDIA FILES
-# =============================================================================
 # Static files are ALWAYS served by WhiteNoise from the image (base.py).
 #
 # Media (user uploads) is handled by core.storage / core.object_storage, NOT
-# Django's STORAGES: Cloudinary today, the Railway S3 bucket once
+# Django's STORAGES: Cloudinary by default, the Railway S3 bucket once
 # MEDIA_STORAGE=bucket (see OBJECT_STORAGE in base.py).
 #
-# There used to be an "if AWS_ACCESS_KEY_ID:" branch here that moved static AND
-# media to Amazon S3. Railway injects AWS_ACCESS_KEY_ID when a Storage Bucket is
-# connected, which silently activated that branch: static URLs became
-# https://None.s3.amazonaws.com/... and the Cloudinary branch below was
-# skipped. It was removed on purpose; do not reintroduce it.
+# Do not add an "if AWS_ACCESS_KEY_ID:" branch here: Railway injects that
+# variable when a bucket is connected, which would silently break static URLs.
 CLOUDINARY_API_KEY = config('CLOUDINARY_API_KEY', default='')
 
 if CLOUDINARY_API_KEY:
@@ -293,7 +252,6 @@ if CLOUDINARY_API_KEY:
         'flags': 'progressive',
     }
 
-    # Django 5.2+ STORAGES dict — replaces deprecated DEFAULT_FILE_STORAGE
     STORAGES = {
         "default": {
             "BACKEND": "cloudinary_storage.storage.MediaCloudinaryStorage",
@@ -315,9 +273,6 @@ if CLOUDINARY_API_KEY:
     }
 
 
-# =============================================================================
-# ERROR MONITORING - Sentry
-# =============================================================================
 SENTRY_DSN = config('SENTRY_DSN', default=None)
 
 if SENTRY_DSN:
@@ -335,18 +290,12 @@ if SENTRY_DSN:
     )
 
 
-# =============================================================================
-# ADMINS - Error notification
-# =============================================================================
 ADMINS = [
     ('Admin', config('ADMIN_EMAIL', default='admin@eaglesneaglets.com')),
 ]
 MANAGERS = ADMINS
 
 
-# =============================================================================
-# LOGGING — Production: structured output for Railway log aggregation
-# =============================================================================
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
@@ -420,11 +369,6 @@ LOGGING = {
 }
 
 
-# =============================================================================
-# PERFORMANCE OPTIMIZATIONS
-# =============================================================================
-
-# Template caching
 TEMPLATES[0]['OPTIONS']['loaders'] = [
     ('django.template.loaders.cached.Loader', [
         'django.template.loaders.filesystem.Loader',
@@ -434,40 +378,23 @@ TEMPLATES[0]['OPTIONS']['loaders'] = [
 del TEMPLATES[0]['APP_DIRS']
 
 
-# =============================================================================
-# PAYSTACK CONFIGURATION
-# =============================================================================
 PAYSTACK_SECRET_KEY = config('PAYSTACK_SECRET_KEY', default='')
 PAYSTACK_PUBLIC_KEY = config('PAYSTACK_PUBLIC_KEY', default='')
 
 
-# =============================================================================
-# GOOGLE OAUTH 2.0 SETTINGS
-# =============================================================================
 GOOGLE_OAUTH2_CLIENT_ID = config('GOOGLE_OAUTH2_CLIENT_ID', default='')
 GOOGLE_OAUTH2_CLIENT_SECRET = config('GOOGLE_OAUTH2_CLIENT_SECRET', default='')
 GOOGLE_OAUTH2_REDIRECT_URI = config('GOOGLE_OAUTH2_REDIRECT_URI', default='')
 
 
-# =============================================================================
-# FRONTEND URL - Required for email verification links
-# =============================================================================
 FRONTEND_URL = config('FRONTEND_URL', default='')
 
 
-# =============================================================================
-# HEALTH CHECK SETTINGS
-# =============================================================================
 HEALTH_CHECK_TOKEN = config('HEALTH_CHECK_TOKEN', default=None)
 
-# --- Throttle tuning (May 2026 fix) -------------------------------------------
-# Default base.py 'user: 1000/hour' is too tight: dashboard mount fires 8
-# endpoints, refresh-on-focus + WS-driven invalidations stack quickly, and
-# multi-tab use multiplies the bucket. Observed: 2566s cool-off in production
-# from normal mentee dashboard usage.
-#
-# 5000/hour ≈ 80/min, comfortable for any single user's real activity but
-# still rejects abusive scripted scrapes. Tune via Railway env if needed.
+# base.py's 'user: 1000/hour' is too tight: a dashboard mount fires 8
+# endpoints, and refresh-on-focus, WS invalidations and multiple tabs add up.
+# 5000/hour (about 80/min) suits real use but still rejects scripted scrapes.
 import os as _os
 
 # CRITICAL for correct per-client throttling behind Railway's proxy.

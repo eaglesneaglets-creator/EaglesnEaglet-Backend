@@ -1,9 +1,5 @@
-# =============================================================================
-# Eagles & Eaglets - Production Docker Compose Overlay
-# =============================================================================
 # Usage:
 #   docker-compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-# =============================================================================
 
 services:
   backend:
@@ -15,7 +11,6 @@ services:
       - media_data:/app/media
     environment:
       - DJANGO_SETTINGS_MODULE=eaglesneagletsbackend.settings.production
-    # Overwrite command for production
     command: >
       sh -c "python manage.py migrate --noinput --settings=eaglesneagletsbackend.settings.production &&
              gunicorn --bind 0.0.0.0:8000 --workers 4 --threads 2

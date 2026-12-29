@@ -22,11 +22,6 @@ from core.mixins import SoftDeleteMixin, TimestampMixin
 from .models import Nest
 
 
-# ---------------------------------------------------------------------------
-# Program — the structured engagement inside a Nest
-# ---------------------------------------------------------------------------
-
-
 class Program(SoftDeleteMixin, TimestampMixin, models.Model):
     """A versioned engagement template owned by a Nest."""
 
@@ -98,11 +93,6 @@ class Program(SoftDeleteMixin, TimestampMixin, models.Model):
             )
 
 
-# ---------------------------------------------------------------------------
-# ProgramObjective — a measurable goal the mentee must complete
-# ---------------------------------------------------------------------------
-
-
 class ProgramObjective(TimestampMixin, models.Model):
     """A goal attached to a Program. v1: ALL objectives required for completion."""
 
@@ -125,11 +115,6 @@ class ProgramObjective(TimestampMixin, models.Model):
 
     def __str__(self) -> str:
         return f"{self.program.name} — {self.title}"
-
-
-# ---------------------------------------------------------------------------
-# ProgramObjectiveRule — the measurable rule attached to an objective
-# ---------------------------------------------------------------------------
 
 
 class ProgramObjectiveRule(TimestampMixin, models.Model):
@@ -177,11 +162,6 @@ class ProgramObjectiveRule(TimestampMixin, models.Model):
             raise ValidationError({"target": "Target must be at least 1."})
         if not isinstance(self.config, dict):
             raise ValidationError({"config": "Config must be a JSON object."})
-
-
-# ---------------------------------------------------------------------------
-# ProgramEnrollment — mentee's lifecycle record for one Program (plan 14-02)
-# ---------------------------------------------------------------------------
 
 
 class ProgramEnrollment(TimestampMixin, models.Model):
@@ -309,11 +289,6 @@ class ProgramEnrollment(TimestampMixin, models.Model):
         }
 
 
-# ---------------------------------------------------------------------------
-# ProgramExitRequest — mentee-initiated opt-out (mentor finalizes)
-# ---------------------------------------------------------------------------
-
-
 class ProgramExitRequest(TimestampMixin, models.Model):
     """
     Mentee-initiated request to exit an active enrollment. Mentor finalizes
@@ -369,11 +344,6 @@ class ProgramExitRequest(TimestampMixin, models.Model):
 
     def __str__(self) -> str:
         return f"ExitRequest({self.enrollment_id}, {self.status})"
-
-
-# ---------------------------------------------------------------------------
-# MenteeLevelConfig — admin-editable progression thresholds (plan 14-04)
-# ---------------------------------------------------------------------------
 
 
 class MenteeLevelConfig(TimestampMixin, models.Model):

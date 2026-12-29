@@ -7,12 +7,8 @@ from .models import Conversation, Message
 
 
 class UserMinimalSerializer(serializers.ModelSerializer):
-    # User model has no get_full_name() method, so use SerializerMethodField.
     full_name = serializers.SerializerMethodField()
-    # Phase 32-01: this serializer previously sent NO avatar, which is why chat
-    # rendered initials while nest cards showed real photos — the UI was never the
-    # limitation, the payload was. Sources User.avatar_url (the single fallback
-    # implementation); never re-derive the chain here.
+    # Always use User.avatar_url; never re-derive the fallback chain here.
     avatar_url = serializers.ReadOnlyField()
 
     def get_full_name(self, obj):

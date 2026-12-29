@@ -71,7 +71,6 @@ class GoogleOAuthLoginView(APIView):
         if role not in ['eagle', 'eaglet', '']:
             role = ''
 
-        # Generate CSRF nonce and store in cache for verification
         csrf_nonce = _secrets.token_urlsafe(32)
         security = getattr(settings, 'SECURITY', {})
         state_timeout = security.get('OAUTH_STATE_TIMEOUT_SECONDS', 600)
@@ -79,11 +78,9 @@ class GoogleOAuthLoginView(APIView):
         cache_key = f'oauth_state:{csrf_nonce}'
         cache.set(cache_key, {'role': role, 'nonce': csrf_nonce}, timeout=state_timeout)
 
-        # Encode nonce + role into the state parameter (base64 JSON)
         state_data = json.dumps({'nonce': csrf_nonce, 'role': role})
         state_encoded = base64.urlsafe_b64encode(state_data.encode()).decode()
 
-        # Build Google OAuth URL
         params = {
             'client_id': client_id,
             'redirect_uri': redirect_uri,
@@ -132,13 +129,11 @@ class GoogleOAuthCallbackView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Verify OAuth state parameter (CSRF + replay protection)
         role = ''
         if state_encoded:
             try:
                 state_data = json.loads(base64.urlsafe_b64decode(state_encoded))
                 nonce = state_data.get('nonce', '')
-                # Validate nonce exists in cache
                 cache_key = f'oauth_state:{nonce}'
                 cached_state = cache.get(cache_key)
                 if not cached_state or cached_state.get('nonce') != nonce:
@@ -155,7 +150,6 @@ class GoogleOAuthCallbackView(APIView):
                 # Trust the role we stored, not the copy that came back through the browser.
                 role = cached_state.get('role', '')
 
-                # Delete nonce to prevent replay attacks
                 cache.delete(cache_key)
 
             except (json.JSONDecodeError, ValueError, Exception) as exc:
@@ -169,7 +163,6 @@ class GoogleOAuthCallbackView(APIView):
                     }
                 }, status=status.HTTP_400_BAD_REQUEST)
         else:
-            # No state parameter — reject; state is required for CSRF protection.
             return Response({
                 'success': False,
                 'error': {
@@ -196,7 +189,6 @@ class GoogleOAuthCallbackView(APIView):
                 }
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-        # Exchange code for tokens
         release_shared_connection()
         try:
             token_response = requests.post(
@@ -236,7 +228,6 @@ class GoogleOAuthCallbackView(APIView):
                 }
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-        # Get user info from Google
         try:
             user_info_response = requests.get(
                 'https://www.googleapis.com/oauth2/v2/userinfo',
@@ -268,7 +259,6 @@ class GoogleOAuthCallbackView(APIView):
                 }
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-        # Extract user data
         email = user_info.get('email')
         first_name = user_info.get('given_name', '')
         last_name = user_info.get('family_name', '')
@@ -296,16 +286,12 @@ class GoogleOAuthCallbackView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Check if user exists
         try:
             user = User.objects.get(email=email)
             is_new_user = False
 
-            # Check if user was created with different auth method
             if not user.google_id:
-                # Link Google account to existing user.
-                # Google has proven email ownership — flip verification flag
-                # so the user can use either OAuth or email/password login.
+                # Google has proven email ownership, so the address counts as verified.
                 update_fields = ['google_id']
                 user.google_id = google_id
                 if not user.is_email_verified:
@@ -335,7 +321,6 @@ class GoogleOAuthCallbackView(APIView):
                         ),
                     }
                 }, status=status.HTTP_404_NOT_FOUND)
-            # Create new user
             user = User.objects.create_user(
                 email=email,
                 first_name=first_name,
@@ -351,7 +336,6 @@ class GoogleOAuthCallbackView(APIView):
 
             is_new_user = True
 
-            # Create role-specific profile
             if role == 'eagle':
                 MentorKYC.objects.create(user=user)
             else:
@@ -363,10 +347,8 @@ class GoogleOAuthCallbackView(APIView):
             # Triggers 'Egg Cracker' welcome badge for eaglets via signal in apps/points/signals.py.
             UserProfile.objects.get_or_create(user=user)
 
-        # Generate JWT tokens
         refresh = RefreshToken.for_user(user)
 
-        # Update last login
         user.last_login = timezone.now()
         user.save(update_fields=['last_login'])
 
@@ -379,7 +361,6 @@ class GoogleOAuthCallbackView(APIView):
             'is_new_user': is_new_user,
         }
 
-        # Add role-specific data
         if user.is_eagle:
             try:
                 kyc = MentorKYC.objects.get(user=user)
@@ -404,8 +385,3 @@ class GoogleOAuthCallbackView(APIView):
         })
         _set_auth_cookies(api_response, str(refresh.access_token), str(refresh))
         return api_response
-
-
-# =============================================================================
-# ADMIN KYC MANAGEMENT VIEWS
-# =============================================================================

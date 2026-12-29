@@ -40,7 +40,7 @@ def send_email_notification(self, recipient_id: str, subject: str, template_name
         html_message = render_to_string(template_name, context)
         send_mail(
             subject=subject,
-            message="",  # plain text body (empty — HTML-only email)
+            message="",
             from_email=settings.DEFAULT_FROM_EMAIL,
             recipient_list=[user.email],
             html_message=html_message,

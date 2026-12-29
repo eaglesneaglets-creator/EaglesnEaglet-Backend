@@ -40,10 +40,6 @@ def active_user():
     )
 
 
-# ---------------------------------------------------------------------------
-# AC-1: suspended users lose API access immediately
-# ---------------------------------------------------------------------------
-
 def _auth_client(user):
     """Client carrying a REAL JWT (not force_authenticate).
 
@@ -63,10 +59,8 @@ def test_active_user_can_access_api(active_user):
 
 def test_suspended_user_is_rejected_on_authenticated_request(active_user):
     c = _auth_client(active_user)
-    assert c.get(ME_URL).status_code == 200  # baseline: works while active
+    assert c.get(ME_URL).status_code == 200
 
-    # Suspend, then the very next request must be rejected — no waiting for
-    # the access token to expire. Enforced at the auth layer.
     active_user.status = User.Status.SUSPENDED
     active_user.save(update_fields=["status"])
 
@@ -103,9 +97,7 @@ def test_suspended_user_can_still_log_out(active_user):
     active_user.status = User.Status.SUSPENDED
     active_user.save(update_fields=["status"])
 
-    # Everything else is blocked...
     assert c.get(ME_URL).status_code == 403
-    # ...but they can always leave.
     assert c.post("/api/v1/auth/logout/").status_code == 200
 
 
@@ -130,10 +122,6 @@ def test_isnotsuspended_permission_allows_anonymous():
     assert IsNotSuspended().has_permission(req, view=None) is True
 
 
-# ---------------------------------------------------------------------------
-# AC-2: token refresh is rate-limited
-# ---------------------------------------------------------------------------
-
 def test_refresh_endpoint_is_throttled():
     c = APIClient()
     # No valid refresh cookie → each call returns 401, but the THROTTLE counts
@@ -141,10 +129,6 @@ def test_refresh_endpoint_is_throttled():
     statuses = [c.post(REFRESH_URL, {}).status_code for _ in range(25)]
     assert 429 in statuses, f"expected a 429 within 25 rapid refreshes, got {set(statuses)}"
 
-
-# ---------------------------------------------------------------------------
-# AC-4: EngagementLog archival purges old rows
-# ---------------------------------------------------------------------------
 
 def test_engagement_log_archival_purges_old_rows(active_user):
     from apps.analytics.models import EngagementLog

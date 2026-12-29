@@ -26,7 +26,7 @@ def test_stacked_eagle_admin_can_load_dashboard(api_client, user_factory):
         role="eagle",
         is_platform_staff=True,
     )
-    assert user.is_staff is False  # precondition: not a Django-staff user
+    assert user.is_staff is False
     resp = _auth(api_client, user).get(ADMIN_DASHBOARD_URL)
     assert resp.status_code == 200
     assert resp.data["success"] is True

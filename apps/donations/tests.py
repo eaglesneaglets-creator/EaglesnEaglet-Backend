@@ -21,11 +21,6 @@ from core.testing import approve_member
 User = get_user_model()
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture(autouse=True)
 def clear_cache():
     """Wipe Redis/cache between every test to prevent OTP state leakage."""
@@ -48,7 +43,7 @@ def eagle_user(db):
     """
     return approve_member(User.objects.create_user(
         email="eagle@test.com",
-        password="TestPassword123!",  # Placeholder - not a real credential
+        password="TestPassword123!",
         role="eagle",
         first_name="Eagle",
         last_name="Mentor",
@@ -65,7 +60,7 @@ def eaglet_user(db):
     """
     return User.objects.create_user(
         email="eaglet@test.com",
-        password="TestPassword123!",  # Placeholder - not a real credential
+        password="TestPassword123!",
         role="eaglet",
         first_name="Eaglet",
         last_name="Mentee",
@@ -82,7 +77,7 @@ def admin_user(db):
     """
     return User.objects.create_user(
         email="admin@test.com",
-        password="TestPassword123!",  # Placeholder - not a real credential
+        password="TestPassword123!",
         role="admin",
         first_name="Admin",
         last_name="User",
@@ -111,11 +106,6 @@ def pending_donation(db, campaign, eaglet_user):
         hubtel_reference=f"DON-{uuid.uuid4().hex[:12].upper()}",
         status=Donation.Status.PENDING,
     )
-
-
-# ---------------------------------------------------------------------------
-# HubtelClient unit tests (v2)
-# ---------------------------------------------------------------------------
 
 
 class TestHubtelClient:
@@ -186,11 +176,6 @@ class TestHubtelClient:
         assert sent_payload["clientReference"] == "DON-TEST"
 
 
-# ---------------------------------------------------------------------------
-# HubtelSMSClient unit tests
-# ---------------------------------------------------------------------------
-
-
 class TestHubtelSMSClient:
 
     @patch("apps.donations.hubtel.requests.post")
@@ -205,9 +190,7 @@ class TestHubtelSMSClient:
 
     @patch("apps.donations.hubtel.requests.post")
     def test_send_sms_uses_correct_payload_fields(self, mock_post, settings):
-        # The sender ID is deployment config (HUBTEL_SMS_SENDER_ID in .env), so
-        # pin it here. Asserting a bare literal made this test pass or fail
-        # depending on whose machine ran it.
+        # The sender ID comes from the environment, so pin it here.
         settings.HUBTEL_SMS_SENDER_ID = "TestSender"
         mock_post.return_value = MagicMock(
             status_code=201,
@@ -239,11 +222,9 @@ class TestHubtelSMSClient:
         )
         HubtelSMSClient.send_sms(to="233241234567", content="code")
         call_kwargs = mock_post.call_args[1]
-        # Query params must be present
         assert "params" in call_kwargs
         assert "clientid" in call_kwargs["params"]
         assert "clientsecret" in call_kwargs["params"]
-        # Basic Auth header must also be present
         headers = call_kwargs.get("headers", {})
         assert "Authorization" in headers
         assert headers["Authorization"].startswith("Basic ")
@@ -263,11 +244,6 @@ class TestHubtelSMSClient:
         )
         with pytest.raises(ValidationError):
             HubtelSMSClient.send_sms(to="233241234567", content="code")
-
-
-# ---------------------------------------------------------------------------
-# OtpService unit tests
-# ---------------------------------------------------------------------------
 
 
 class TestOtpService:
@@ -366,11 +342,6 @@ class TestOtpService:
             OtpService.consume_verified_token(phone, "wrong-token")
 
 
-# ---------------------------------------------------------------------------
-# OTP API endpoint tests
-# ---------------------------------------------------------------------------
-
-
 class TestOtpSendAPI:
 
     @patch("apps.donations.services.HubtelSMSClient.send_sms")
@@ -397,7 +368,6 @@ class TestOtpVerifyAPI:
         mock_sms.return_value = {"status": 0}
         phone = "0241234567"
         api_client.post("/api/v1/donations/otp/send/", {"phone_number": phone}, format="json")
-        # Grab the code directly from cache (E.164 form)
         code = cache.get("otp:233241234567")
         response = api_client.post(
             "/api/v1/donations/otp/verify/",
@@ -421,11 +391,6 @@ class TestOtpVerifyAPI:
     def test_verify_otp_missing_fields_returns_400(self, api_client):
         response = api_client.post("/api/v1/donations/otp/verify/", {}, format="json")
         assert response.status_code == 400
-
-
-# ---------------------------------------------------------------------------
-# Initiate donation tests (OTP-aware)
-# ---------------------------------------------------------------------------
 
 
 class TestInitiateDonation:
@@ -456,11 +421,9 @@ class TestInitiateDonation:
         mock_pay.return_value = {"Data": {"CheckoutUrl": "https://pay.hubtel.com/abc"}}
 
         phone = "0241234567"
-        # Step 1: send OTP
         api_client.post("/api/v1/donations/otp/send/", {"phone_number": phone}, format="json")
         code = cache.get("otp:233241234567")
 
-        # Step 2: verify OTP → get token
         verify_resp = api_client.post(
             "/api/v1/donations/otp/verify/",
             {"phone_number": phone, "code": code},
@@ -468,7 +431,6 @@ class TestInitiateDonation:
         )
         otp_token = verify_resp.data["data"]["otp_token"]
 
-        # Step 3: donate with token
         response = api_client.post(
             "/api/v1/donations/initiate/",
             {
@@ -535,16 +497,9 @@ class TestInitiateDonation:
             "message": "",
             "otp_token": otp_token,
         }
-        # First use — should succeed
         api_client.post("/api/v1/donations/initiate/", donation_payload, format="json")
-        # Second use — token consumed, must be rejected
         response = api_client.post("/api/v1/donations/initiate/", donation_payload, format="json")
         assert response.status_code in (400, 403)
-
-
-# ---------------------------------------------------------------------------
-# Callback / webhook tests (v2 format)
-# ---------------------------------------------------------------------------
 
 
 class TestHubtelCallback:
@@ -668,11 +623,6 @@ class TestUnsignedHubtelCallback:
         assert pending_donation.status == Donation.Status.PENDING
 
 
-# ---------------------------------------------------------------------------
-# Status poll tests
-# ---------------------------------------------------------------------------
-
-
 class TestDonationStatus:
 
     def test_status_returns_donation_info(self, api_client, pending_donation):
@@ -684,11 +634,6 @@ class TestDonationStatus:
     def test_status_unknown_id_returns_404(self, api_client):
         response = api_client.get(f"/api/v1/donations/status/{uuid.uuid4()}/")
         assert response.status_code == 404
-
-
-# ---------------------------------------------------------------------------
-# Campaign API tests
-# ---------------------------------------------------------------------------
 
 
 class TestCampaignAPI:
@@ -721,11 +666,6 @@ class TestCampaignAPI:
         assert response.status_code == 201
 
 
-# ---------------------------------------------------------------------------
-# My Donations tests
-# ---------------------------------------------------------------------------
-
-
 class TestMyDonations:
 
     def test_my_donations_requires_auth(self, api_client):
@@ -737,11 +677,6 @@ class TestMyDonations:
         response = api_client.get("/api/v1/donations/my-donations/")
         assert response.status_code == 200
         assert len(response.data["data"]) == 1
-
-
-# ---------------------------------------------------------------------------
-# Admin stats tests
-# ---------------------------------------------------------------------------
 
 
 class TestAdminStats:

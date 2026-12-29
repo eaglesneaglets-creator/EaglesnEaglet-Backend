@@ -127,8 +127,6 @@ class ChatService:
             sender=sender,
             content=content,
         )
-        # Touch the conversation so it sorts to top.
-        # updated_at uses auto_now=True, so we call save() to trigger it.
         conversation.save(update_fields=["updated_at"])
         return msg
 
@@ -176,7 +174,7 @@ class ChatService:
             message__conversation=conversation,
         ).values_list("message_id", flat=True)
 
-        # Fetch only IDs — no need to load full Message objects into memory (H10).
+        # Fetch only IDs — no need to load full Message objects into memory.
         unread_ids = list(
             Message.objects.filter(
                 conversation=conversation,
@@ -223,7 +221,6 @@ class ChatService:
             )
             return people.filter(id__in=eaglet_ids)
 
-        # Eaglet
         my_nest_ids = NestMembership.objects.filter(
             user=user, status="active"
         ).values_list("nest_id", flat=True)

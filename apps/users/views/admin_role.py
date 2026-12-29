@@ -14,8 +14,6 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-# Canonical tier permission classes now live in core.permissions (promoted from
-# this module) so every app shares one source of truth for the admin tiers.
 from core.permissions.roles import IsPlatformAdmin, IsSuperAdmin
 
 from ..models_admin import AdminInvite, AdminRoleAudit, AdminRoleRequest
@@ -36,8 +34,6 @@ from ..services import admin_role as svc
 
 User = get_user_model()
 
-
-# ─── Helpers ─────────────────────────────────────────────────────────────────
 
 def _ok(payload, code=status.HTTP_200_OK):
     return Response({"success": True, "data": payload}, status=code)
@@ -74,8 +70,6 @@ def _map_error(e: svc.AdminRoleError):
     return _err(str(e), code="admin_role_error", http=status.HTTP_400_BAD_REQUEST)
 
 
-# ─── Eligibility / self EOI ──────────────────────────────────────────────────
-
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def eligibility_view(request):
@@ -99,7 +93,6 @@ def requests_collection_view(request):
             return _map_error(e)
         return _ok(AdminRoleRequestSerializer(req).data, code=status.HTTP_201_CREATED)
 
-    # GET — admin only
     if not request.user.is_admin:
         return _err("Admin only.", code="forbidden", http=status.HTTP_403_FORBIDDEN)
 
@@ -175,8 +168,6 @@ def reject_request_view(request, request_id):
     return _ok(AdminRoleRequestSerializer(req).data)
 
 
-# ─── Invites ─────────────────────────────────────────────────────────────────
-
 @api_view(["GET", "POST"])
 @permission_classes([IsAuthenticated, IsSuperAdmin])
 def invites_collection_view(request):
@@ -230,15 +221,12 @@ def accept_invite_view(request, token):
     return _ok(AdminInviteSerializer(invite).data)
 
 
-# ─── Team / revocation ──────────────────────────────────────────────────────
-
 @api_view(["GET"])
 @permission_classes([IsAuthenticated, IsPlatformAdmin])
 def team_view(request):
     """Return current admin pool with promotion provenance per user."""
     admins = User.objects.filter(is_platform_staff=True).order_by("first_name", "email")
 
-    # Pre-fetch latest granted audit per admin to enrich the list.
     latest_grants = {}
     grant_rows = (
         AdminRoleAudit.objects
@@ -266,7 +254,6 @@ def team_view(request):
             "is_stacked": admin.is_stacked_admin,
             "promoted_at": grant.get("created_at"),
             "promoted_source": grant.get("source"),
-            # Phase 32-01: single fallback impl on the model.
             "avatar": admin.avatar_url,
         })
     return _ok(TeamMemberSerializer(members, many=True).data)
@@ -323,8 +310,6 @@ def transfer_superadmin_view(request):
         return _map_error(e)
     return _ok({"successor_id": str(successor.id), "transferred": True})
 
-
-# ─── Audit feed ──────────────────────────────────────────────────────────────
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated, IsSuperAdmin])

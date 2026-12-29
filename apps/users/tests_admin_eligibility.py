@@ -72,8 +72,6 @@ def _patch_completed_enrollment(monkeypatch, exists: bool):
     monkeypatch.setattr(mp, "ProgramEnrollment", _FakeModel)
 
 
-# ─── Eaglet: happy + each gate ──────────────────────────────────────────────
-
 def test_eaglet_eligible_when_all_gates_pass(monkeypatch):
     user = _make_user("e1@test.com", role="eaglet")
     _stub_mentee_kyc(user)
@@ -139,8 +137,6 @@ def test_eaglet_no_completed_program(monkeypatch):
     assert any("completed at least one program" in r for r in result["reasons"])
 
 
-# ─── Eagle path unchanged ────────────────────────────────────────────────────
-
 def test_eagle_eligible_with_approved_kyc_past_30d():
     user = _make_user("m1@test.com", role="eagle")
     _stub_mentor_kyc(user, days_ago=45)
@@ -151,7 +147,6 @@ def test_eagle_eligible_with_approved_kyc_past_30d():
 
 def test_eagle_without_mentor_kyc():
     user = _make_user("m2@test.com", role="eagle")
-    # No mentor_kyc attached.
 
     result = user.can_request_admin()
     assert not result["eligible"]
@@ -167,8 +162,6 @@ def test_eagle_kyc_under_30d():
     # Preserve the existing wording — FE may parse by substring.
     assert any("approved for 10 days" in r for r in result["reasons"])
 
-
-# ─── Other roles blocked ─────────────────────────────────────────────────────
 
 def test_admin_role_blocked():
     user = _make_user("a@test.com", role="admin")
@@ -186,8 +179,6 @@ def test_visitor_role_blocked():
     assert any("open to mentors and mentees only" in r for r in result["reasons"])
 
 
-# ─── Invite path bypasses eligibility ────────────────────────────────────────
-
 def test_invite_accept_bypasses_eligibility_gate(monkeypatch):
     """An ineligible eaglet (no KYC, no level, no completion) can still gain
     admin via invite — accept_invite has no role/eligibility check by design."""
@@ -201,7 +192,6 @@ def test_invite_accept_bypasses_eligibility_gate(monkeypatch):
     _patch_completed_enrollment(monkeypatch, exists=False)
     assert not user.can_request_admin()["eligible"]
 
-    # Now mint an invite and accept it.
     raw_token = secrets.token_urlsafe(32)
     AdminInvite.objects.create(
         email=user.email,

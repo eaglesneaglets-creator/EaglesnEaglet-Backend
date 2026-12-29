@@ -30,11 +30,9 @@ def award_points_on_donation(sender, instance: Donation, created: bool, **kwargs
     """
     update_fields = kwargs.get("update_fields")
 
-    # Skip on initial creation (status is PENDING at creation)
     if created:
         return
 
-    # Only process when the status field is being updated
     if update_fields and "status" not in update_fields:
         return
 
@@ -61,7 +59,6 @@ def award_points_on_donation(sender, instance: Donation, created: bool, **kwargs
             instance.id,
         )
     except Exception:
-        # Points failure must NOT roll back the donation — log and continue
         logger.exception(
             "Failed to award points for donation %s (user %s)",
             instance.id,

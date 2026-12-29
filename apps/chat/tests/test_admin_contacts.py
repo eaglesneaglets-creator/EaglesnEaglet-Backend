@@ -53,7 +53,7 @@ def test_admin_contacts_include_all_roles(admin, eagle, eaglet, other_admin):
     assert eagle.id in ids
     assert eaglet.id in ids
     assert other_admin.id in ids
-    assert admin.id not in ids  # not self
+    assert admin.id not in ids
 
 
 @pytest.mark.django_db

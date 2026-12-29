@@ -23,8 +23,6 @@ PUBLIC_ID_URL = (
 RAW_URL = "https://res.cloudinary.com/demo/raw/upload/v1712345678/eaglesneaglets/documents/cvs/cv_x1.pdf"
 
 
-# ── reference helpers ────────────────────────────────────────────────────
-
 def test_reference_roundtrip():
     ref = private_docs.make_reference("image", "jpg", "folder/abc")
     assert private_docs.parse_reference(ref) == ("image", "jpg", "folder/abc")
@@ -58,8 +56,6 @@ def test_legacy_url_passes_through_and_empty_is_none():
     assert private_docs.signed_document_url("") is None
     assert private_docs.signed_document_url(None) is None
 
-
-# ── serializer mixin ────────────────────────────────────────────────────
 
 @pytest.fixture
 def mentor_kyc(db):
@@ -95,8 +91,6 @@ def test_client_cannot_write_document_fields(mentor_kyc):
     assert "someone-else" not in str(mentor_kyc.cv or "")
 
 
-# ── migration command ───────────────────────────────────────────────────
-
 @pytest.mark.django_db
 def test_privatize_command_converts_legacy_public_urls():
     user = User.objects.create_user(email="legacy@test.local", password="x", role="eagle")
@@ -117,8 +111,6 @@ def test_privatize_command_converts_legacy_public_urls():
     assert private_docs.is_private_reference(str(kyc.government_id))
     assert private_docs.is_private_reference(kyc.cv)
 
-
-# ── direct-upload signing ───────────────────────────────────────────────
 
 @pytest.fixture
 def authed(db):

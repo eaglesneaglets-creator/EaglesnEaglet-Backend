@@ -146,7 +146,6 @@ class ProgramRulesLocked(BasePermission):
         if not program_id:
             return True  # Defer to other permissions for resolution
 
-        # Try to find a ProgramEnrollment that locks the rules.
         locked = ProgramEnrollment.objects.filter(
             program_id=program_id,
             status__in=[

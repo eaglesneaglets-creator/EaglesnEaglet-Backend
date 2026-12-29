@@ -24,11 +24,6 @@ from core.testing import approve_member
 User = get_user_model()
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def eagle(db):
     return approve_member(User.objects.create_user(
@@ -103,11 +98,6 @@ def auth_client():
     return _auth
 
 
-# ---------------------------------------------------------------------------
-# Service: apply
-# ---------------------------------------------------------------------------
-
-
 class TestApply:
     def test_mentee_can_apply_to_nest_with_active_program(
         self, eaglet, nest, active_program
@@ -118,7 +108,6 @@ class TestApply:
         assert enrollment.application_message == "hi"
 
     def test_apply_fails_when_no_active_program(self, eaglet, nest):
-        # Only a draft program exists
         Program.objects.create(nest=nest, name="Draft", status=Program.Status.DRAFT)
         with pytest.raises(NoActiveProgram):
             EnrollmentService.apply(mentee=eaglet, nest=nest)
@@ -142,11 +131,6 @@ class TestApply:
         from rest_framework.exceptions import PermissionDenied
         with pytest.raises(PermissionDenied):
             EnrollmentService.apply(mentee=eagle, nest=nest)
-
-
-# ---------------------------------------------------------------------------
-# Service: approve
-# ---------------------------------------------------------------------------
 
 
 class TestApprove:
@@ -197,17 +181,11 @@ class TestApprove:
     ):
         e1 = EnrollmentService.apply(mentee=eaglet, nest=nest)
         EnrollmentService.approve(enrollment_id=e1.id, reviewer=eagle)
-        # Manually create a second pending one (bypassing service apply check)
         e2 = ProgramEnrollment.objects.create(
             program=other_active_program, mentee=eaglet,
         )
         with pytest.raises(AlreadyEnrolled):
             EnrollmentService.approve(enrollment_id=e2.id, reviewer=other_eagle)
-
-
-# ---------------------------------------------------------------------------
-# Service: reject / release / complete
-# ---------------------------------------------------------------------------
 
 
 class TestRejectReleaseComplete:
@@ -255,11 +233,6 @@ class TestRejectReleaseComplete:
         e = EnrollmentService.apply(mentee=eaglet, nest=nest)
         with pytest.raises(InvalidTransition):
             EnrollmentService.complete(enrollment_id=e.id, actor=eagle)
-
-
-# ---------------------------------------------------------------------------
-# Service: opt-out
-# ---------------------------------------------------------------------------
 
 
 class TestOptOut:
@@ -332,11 +305,6 @@ class TestOptOut:
             EnrollmentService.request_opt_out(
                 enrollment_id=e.id, mentee=eaglet, reason="r2",
             )
-
-
-# ---------------------------------------------------------------------------
-# Endpoint permissions
-# ---------------------------------------------------------------------------
 
 
 class TestEndpointPermissions:

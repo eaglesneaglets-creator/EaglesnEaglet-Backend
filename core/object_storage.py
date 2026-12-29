@@ -37,7 +37,7 @@ PUBLIC_URL_TTL = 60 * 60
 UPLOAD_URL_TTL = 10 * 60
 THUMB_SUFFIX = "__thumb.webp"
 THUMB_MAX_PX = 400
-#: Images are downscaled to this on upload (Cloudinary used to do q_auto).
+#: Images are downscaled to this on upload.
 IMAGE_MAX_PX = 1600
 #: Photos resized at the same time; the rest wait their turn. Ten at once took
 #: ten times longer than ten in turn and froze the whole server meanwhile.
@@ -101,8 +101,6 @@ def client(public: bool = False):
     )
 
 
-# ── keys & URLs ──────────────────────────────────────────────────────────
-
 def safe_filename(name: str) -> str:
     name = os.path.basename(str(name or "file"))
     name = _SAFE_NAME.sub("-", name).strip("-.") or "file"
@@ -148,8 +146,6 @@ def presigned_put(key: str, content_type: str, content_length: int, ttl: int = U
         ExpiresIn=int(ttl),
     )
 
-
-# ── object operations ───────────────────────────────────────────────────
 
 def put_bytes(key: str, data: bytes, content_type: str) -> None:
     client().put_object(

@@ -73,7 +73,6 @@ class MentorApplication(TimestampMixin, models.Model):
         db_table = "mentor_applications"
         ordering = ["-created_at"]
         constraints = [
-            # At most one active (draft/submitted/approved) application per user.
             models.UniqueConstraint(
                 fields=["user"],
                 condition=Q(status__in=["draft", "submitted", "approved"]),

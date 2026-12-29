@@ -107,8 +107,6 @@ def test_sign_endpoint_issues_bucket_upload_and_validates(bucket):
     assert sign(context="government_id") == 400
 
 
-# ── backfill ────────────────────────────────────────────────────────────
-
 class _Resp:
     headers = {"Content-Type": "image/jpeg", "Content-Length": "4"}
     content = b"\xff\xd8\xff\xd9"
@@ -164,7 +162,6 @@ def test_backfill_copies_and_repoints(bucket, legacy_rows):
     assert post.content == f"see {media} here"
     assert "public/eaglesneaglets/images/content/pic_a1.jpg" in bucket
 
-    # Identity documents land in the private prefix, even the legacy PUBLIC id.
     assert str(kyc.government_id) == "s3-private:private/eaglesneaglets/documents/government_ids/id_9.jpg"
     assert kyc.cv == "s3-private:private/eaglesneaglets/documents/cvs/cv_1.pdf"
     assert not any(k.startswith("public/") and "government_ids" in k for k in bucket)

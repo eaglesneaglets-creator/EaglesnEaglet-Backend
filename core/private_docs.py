@@ -90,7 +90,7 @@ def parse_public_url(url: str) -> tuple[str, str, str] | None:
 
 def upload_private_document(file, file_type: str) -> str:
     """Upload ``file`` as an authenticated asset and return the stored reference."""
-    from .storage import upload_to_cloudinary  # local import: avoid cycles
+    from .storage import upload_to_cloudinary
 
     from . import object_storage
 

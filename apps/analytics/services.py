@@ -85,7 +85,6 @@ class AnalyticsService:
                 "is_full": nest._member_count >= nest.max_members,    # pure Python
             })
 
-        # Performance list for Eagle dashboard
         eaglets_qs = NestMembership.objects.filter(
             nest_id__in=nest_ids, status="active"
         ).exclude(user=eagle).select_related("user", "nest").order_by("-progress_percentage")[:5]
@@ -102,7 +101,6 @@ class AnalyticsService:
                 "avatar": membership.user.avatar.url if membership.user.avatar else membership.user.profile_picture_url,
             })
 
-        # Upcoming sessions
         from apps.nests.models import NestEvent
         upcoming_sessions_qs = NestEvent.objects.filter(
             nest_id__in=nest_ids,
@@ -119,7 +117,6 @@ class AnalyticsService:
                 "link": event.meeting_link,
             })
 
-        # Points awarded per week — last 8 weeks (single GROUP BY query)
         eight_weeks_ago = timezone.now() - timedelta(weeks=8)
         points_by_week_qs = (
             PointTransaction.objects.filter(
@@ -137,7 +134,6 @@ class AnalyticsService:
             for entry in points_by_week_qs
         ]
 
-        # Average eaglet completion % per week — last 8 weeks
         completion_by_week_qs = (
             NestMembership.objects.filter(
                 nest_id__in=nest_ids,
@@ -161,7 +157,7 @@ class AnalyticsService:
             "total_modules": total_modules,
             "points_awarded": points_awarded,
             "nests": nest_summaries,
-            "active_nests": sum(1 for n in owned_nests if n.is_active),  # queryset already evaluated
+            "active_nests": sum(1 for n in owned_nests if n.is_active),
             "eaglets": eaglets_performance,
             "upcoming_sessions": upcoming_sessions,
             "points_by_week": points_by_week,
@@ -212,7 +208,6 @@ class AnalyticsService:
             mentee=eaglet, status=ProgramEnrollment.Status.PENDING
         ).count()
 
-        # Recent Content Items from modules in the eaglet's joined nests
         from apps.content.models import ContentItem
         recent_items_qs = ContentItem.objects.filter(
             module__nest_id__in=nest_ids,
@@ -229,7 +224,6 @@ class AnalyticsService:
                 "date": item.created_at.isoformat(),
             })
 
-        # Leaderboard Preview
         leaderboard_data = PointService.get_leaderboard(scope="global", period="month")[:5]
         leaderboard_preview = []
         for entry in leaderboard_data:
@@ -239,7 +233,6 @@ class AnalyticsService:
                 "points": entry["total_points"],
             })
 
-        # Weekly Check-ins (last 7 days)
         today = timezone.now().date()
         checkin_dates = set(
             PointTransaction.objects.filter(
@@ -257,7 +250,6 @@ class AnalyticsService:
         weekly_checkins = []
         for i in range(7):
             date = start_of_week + timedelta(days=i)
-            # Only show as checked if the date is today or in the past
             if date <= today:
                 weekly_checkins.append(date in checkin_dates)
             else:
@@ -289,23 +281,18 @@ class AnalyticsService:
         if cached:
             return cached
 
-        # Single aggregation for user stats (total + new this month in one query)
         month_start = timezone.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         user_stats = User.objects.aggregate(
             total=Count('id'),
-            # Custom User model has no `date_joined` (Django builtin); it uses
-            # `created_at`. Using the wrong field 500'd the admin dashboard.
             new_this_month=Count('id', filter=Q(created_at__gte=month_start)),
         )
 
-        # Role breakdown — one query
         role_counts = dict(
             User.objects.values_list("role").annotate(count=Count("id")).order_by()
         )
 
         active_nests = Nest.objects.filter(is_active=True).count()
 
-        # Pending KYC — two separate COUNT queries (each is a single fast query)
         from apps.users.models import MentorKYC, MenteeKYC
         pending_mentor_kyc = MentorKYC.objects.filter(status="submitted").count()
         pending_mentee_kyc = MenteeKYC.objects.filter(status="submitted").count()
@@ -336,7 +323,6 @@ class AnalyticsService:
         total_modules = modules.count()
         published_modules = modules.filter(is_published=True).count()
 
-        # Average completion across all members — single aggregate query
         progress_stats = ContentProgress.objects.filter(
             content_item__module__nest_id=nest_id
         ).aggregate(

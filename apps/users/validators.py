@@ -24,7 +24,6 @@ def validate_cv_file(file):
     if not file:
         return
 
-    # Check file extension
     ext = file.name.split('.')[-1].lower()
     if ext not in ALLOWED_CV_EXTENSIONS:
         raise ValidationError(
@@ -33,7 +32,6 @@ def validate_cv_file(file):
             params={'ext': ext},
         )
 
-    # Check file size
     max_size_bytes = MAX_CV_SIZE_MB * 1024 * 1024
     if file.size > max_size_bytes:
         raise ValidationError(
@@ -53,7 +51,6 @@ def validate_image_file(file):
     if not file:
         return
 
-    # Check file extension
     ext = file.name.split('.')[-1].lower()
     if ext not in ALLOWED_IMAGE_EXTENSIONS:
         raise ValidationError(
@@ -62,7 +59,6 @@ def validate_image_file(file):
             params={'ext': ext},
         )
 
-    # Check file size
     max_size_bytes = MAX_IMAGE_SIZE_MB * 1024 * 1024
     if file.size > max_size_bytes:
         raise ValidationError(
@@ -99,7 +95,6 @@ def validate_ghana_phone(phone):
     if not phone:
         return
 
-    # Remove spaces, dashes, and other common separators
     cleaned = re.sub(r'[\s\-\.\(\)]', '', phone)
 
     # Ghana phone pattern: +233XXXXXXXXX or 0XXXXXXXXX
@@ -122,17 +117,14 @@ def validate_national_id(value):
             code='national_id_required',
         )
 
-    # Remove spaces and convert to uppercase
     cleaned = value.strip().upper()
 
-    # Basic length check (most national IDs are 6-20 characters)
     if len(cleaned) < 6 or len(cleaned) > 20:
         raise ValidationError(
             _('National ID must be between 6 and 20 characters.'),
             code='invalid_national_id_length',
         )
 
-    # Check for alphanumeric characters only
     if not re.match(r'^[A-Z0-9-]+$', cleaned):
         raise ValidationError(
             _('National ID can only contain letters, numbers, and hyphens.'),

@@ -25,7 +25,7 @@ def user_factory(db):
     """
     def create_user(
         email='test@example.com',
-        password='TestPassword123!',  # Placeholder - not a real credential
+        password='TestPassword123!',
         first_name='Test',
         last_name='User',
         role='eaglet',

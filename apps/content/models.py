@@ -13,10 +13,6 @@ from django.db import models
 from core.mixins import TimestampMixin, SoftDeleteMixin
 
 
-# ---------------------------------------------------------------------------
-# Content Module — a course / learning path
-# ---------------------------------------------------------------------------
-
 class ContentModule(SoftDeleteMixin, TimestampMixin, models.Model):
     """
     A learning module (course) created by an Eagle within a Nest.
@@ -94,10 +90,6 @@ class ContentModule(SoftDeleteMixin, TimestampMixin, models.Model):
         return items[0].content_type if items else "document"
 
 
-# ---------------------------------------------------------------------------
-# Content Item — a single piece of content
-# ---------------------------------------------------------------------------
-
 class ContentItem(TimestampMixin, models.Model):
     """Single piece of learning content within a module."""
 
@@ -145,10 +137,6 @@ class ContentItem(TimestampMixin, models.Model):
     def __str__(self) -> str:
         return f"{self.title} ({self.content_type})"
 
-
-# ---------------------------------------------------------------------------
-# Assignment
-# ---------------------------------------------------------------------------
 
 class Assignment(TimestampMixin, models.Model):
     """A standalone nest-wide assignment that eaglets must submit."""
@@ -206,10 +194,6 @@ class Assignment(TimestampMixin, models.Model):
         return self.title
 
 
-# ---------------------------------------------------------------------------
-# Progress Tracking
-# ---------------------------------------------------------------------------
-
 class ContentProgress(TimestampMixin, models.Model):
     """Tracks a user's progress on a single content item."""
 
@@ -257,10 +241,6 @@ class ContentProgress(TimestampMixin, models.Model):
     def __str__(self) -> str:
         return f"{self.user} — {self.content_item.title}: {self.progress_percentage}%"
 
-
-# ---------------------------------------------------------------------------
-# Assignment Submission
-# ---------------------------------------------------------------------------
 
 class AssignmentSubmission(TimestampMixin, models.Model):
     """An eaglet's submission for an assignment."""
@@ -311,10 +291,6 @@ class AssignmentSubmission(TimestampMixin, models.Model):
     def __str__(self) -> str:
         return f"{self.user} — {self.assignment.title} [{self.status}]"
 
-
-# ---------------------------------------------------------------------------
-# Module Quiz (MCQ + descriptive questions attached to a ContentModule)
-# ---------------------------------------------------------------------------
 
 class ModuleAssignment(TimestampMixin, models.Model):
     """A quiz attached to a ContentModule. Eagles build it; Eaglets take it."""

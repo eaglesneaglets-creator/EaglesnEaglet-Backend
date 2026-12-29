@@ -49,20 +49,17 @@ def health_check(request):
     )
 
 
-# API URL patterns
 from apps.nests.enrollment_urls import (
     enrollment_urlpatterns,
     exit_request_urlpatterns,
 )
 
 api_v1_patterns = [
-    # Health check
     path('health/', health_check, name='health-check'),
 
-    # Enum registry (phase 17-01) — single source of truth for FE status enums + UI groupings
     path('enums/', enums_view, name='enums'),
 
-    # Direct-to-Cloudinary upload signing (Phase A — direct uploads).
+    # Direct-to-Cloudinary upload signing.
     # Frontend uploads files straight to Cloudinary using the params
     # returned here; BE never touches the file bytes.
     path('uploads/sign/', cloudinary_sign_view, name='cloudinary-sign'),
@@ -70,13 +67,10 @@ api_v1_patterns = [
     # Stable public media URL -> short-lived signed bucket URL.
     path('media/<path:path>', media_redirect_view, name='media-redirect'),
 
-    # Authentication
     path('auth/', include('apps.users.urls')),
 
-    # Admin Role Management (plan 18-01) — EOI + invite + revocation + audit
     path('admin-role/', include('apps.users.urls_admin')),
 
-    # Core app URLs
     path('nests/', include('apps.nests.urls')),
     path('program-enrollments/', include(enrollment_urlpatterns)),
     path('program-exit-requests/', include(exit_request_urlpatterns)),
@@ -88,28 +82,22 @@ api_v1_patterns = [
     path('notifications/', include('apps.notifications.urls')),
     path('analytics/', include('apps.analytics.urls')),
 
-    # Admin-only API surfaces (platform admin role; not Django /admin/)
     path('admin/', include('apps.nests.admin_urls')),
 ]
 
 urlpatterns = [
-    # Admin
     path('admin/', admin.site.urls),
 
-    # API v1
     path('api/v1/', include(api_v1_patterns)),
 
-    # API Documentation
     path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
     path('api/docs/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),
 ]
 
-# Serve media files in development
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
     urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
 
-    # Debug toolbar
     try:
         import debug_toolbar
         urlpatterns = [

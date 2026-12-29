@@ -53,7 +53,6 @@ class Command(BaseCommand):
                 self.stderr.write(self.style.ERROR(f"Nest {nest_id} not found."))
                 return
 
-        # Which sources are already backfilled? One query, not per-row.
         existing_refs = set(
             NestActivity.objects
             .exclude(metadata__source_ref__isnull=True)

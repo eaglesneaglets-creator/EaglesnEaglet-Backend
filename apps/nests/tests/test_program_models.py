@@ -30,11 +30,6 @@ from core.testing import approve_member
 User = get_user_model()
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def eagle(db):
     return approve_member(User.objects.create_user(
@@ -97,11 +92,6 @@ def auth_client():
     return _auth
 
 
-# ---------------------------------------------------------------------------
-# Model: Program
-# ---------------------------------------------------------------------------
-
-
 class TestProgramModel:
     def test_create_with_minimal_fields_defaults_to_draft(self, nest):
         p = Program.objects.create(nest=nest, name="Test")
@@ -150,11 +140,6 @@ class TestProgramModel:
             program.full_clean()
 
 
-# ---------------------------------------------------------------------------
-# Model: ProgramObjectiveRule
-# ---------------------------------------------------------------------------
-
-
 class TestProgramObjectiveRule:
     def test_target_must_be_positive(self, program):
         objective = ProgramObjective.objects.create(program=program, title="Obj")
@@ -188,11 +173,6 @@ class TestProgramObjectiveRule:
             config={"min_activity_per_day": 1},
         )
         rule.full_clean()  # no raise
-
-
-# ---------------------------------------------------------------------------
-# Endpoints: /api/v1/nests/programs/
-# ---------------------------------------------------------------------------
 
 
 class TestProgramAdminEndpoints:
@@ -297,11 +277,6 @@ class TestProgramAdminEndpoints:
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
 
 
-# ---------------------------------------------------------------------------
-# Endpoints: nested objective + rule routes
-# ---------------------------------------------------------------------------
-
-
 class TestObjectiveAndRuleEndpoints:
     def test_eagle_can_add_objective_to_own_program(self, auth_client, eagle, program):
         client = auth_client(eagle)
@@ -347,15 +322,9 @@ class TestObjectiveAndRuleEndpoints:
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
 
 
-# ---------------------------------------------------------------------------
-# Sanity: unrelated nest endpoints still resolve (regression guard)
-# ---------------------------------------------------------------------------
-
-
 class TestUrlRegressionGuard:
     def test_nest_list_route_still_resolves(self, auth_client, eagle):
         """Ensure adding /programs/ before the nest router didn't break /nests/."""
         client = auth_client(eagle)
         resp = client.get("/api/v1/nests/")
-        # Just need a 2xx — content shape covered elsewhere.
         assert 200 <= resp.status_code < 300, resp.status_code

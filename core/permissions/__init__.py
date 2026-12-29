@@ -1,4 +1,3 @@
-# Custom permissions
 from .roles import (
     IsEagle,
     IsEaglet,

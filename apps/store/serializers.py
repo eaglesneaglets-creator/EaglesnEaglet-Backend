@@ -185,8 +185,6 @@ class CreateOrderSerializer(serializers.Serializer):
     shipping_address = ShippingAddressSerializer(required=False)
 
 
-# ─── Admin Order Serializers ──────────────────────────────────────────────────
-
 class OrderStatusHistorySerializer(serializers.ModelSerializer):
     changed_by_name = serializers.SerializerMethodField()
 

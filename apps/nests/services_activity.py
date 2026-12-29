@@ -53,7 +53,7 @@ class NestAdminService:
         stored status column — we filter in Python-friendly terms below.
         """
         qs = (
-            Nest.objects.all()  # SoftDeleteMixin default manager excludes soft-deleted
+            Nest.objects.all()
             if not include_archived
             else Nest.all_objects.all()
         )
@@ -79,8 +79,6 @@ class NestAdminService:
                 | Q(eagle__last_name__icontains=search)
             )
 
-        # Derived-status filter: map the UI status to queryset predicates while
-        # preserving the member_count annotation.
         if status == "forming":
             qs = qs.filter(is_active=True, annotated_member_count=0)
         elif status == "active":
@@ -157,7 +155,7 @@ class NestAdminService:
         record_admin_activity(
             nest, admin, NestActivity.ActionType.NEST_ARCHIVED, target=nest.name,
         )
-        nest.soft_delete()  # SoftDeleteMixin — hides from default manager
+        nest.soft_delete()
         logger.info("Admin %s archived nest '%s'", admin.email, nest.name)
         return nest
 
@@ -252,7 +250,6 @@ class NestAdminService:
                     "shared_by": _display_name(p.author),
                     "created_at": p.created_at,
                 })
-            # Inline links in the post body (excluding the attachment URL itself).
             for match in _URL_RE.findall(p.content or ""):
                 if match == p.attachment_url:
                     continue

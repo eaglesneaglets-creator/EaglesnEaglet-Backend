@@ -92,7 +92,6 @@ def report_step(concurrency, results, wall):
     if lat:
         print(f'  latency ms  p50 {pct(lat,50):.0f}  p95 {pct(lat,95):.0f}  '
               f'p99 {pct(lat,99):.0f}  max {max(lat):.0f}')
-    # per-endpoint p95
     by_ep = {}
     for path, s, d in results:
         if s == 200:

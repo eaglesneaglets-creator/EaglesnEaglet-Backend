@@ -69,19 +69,17 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         email = attrs.get('email', '').lower()
         password = attrs.get('password')
 
-        # Extract client IP and user-agent early — needed for LoginHistory at all exit paths
         request = self.context.get('request')
         ip_address = None
         if request:
             x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
             if x_forwarded_for:
-                ip_address = x_forwarded_for.split(',')[0].strip()  # first hop = real client IP (H1)
+                ip_address = x_forwarded_for.split(',')[0].strip()  # first hop = real client IP
             else:
                 ip_address = request.META.get('REMOTE_ADDR')
         ip_address = ip_address or '0.0.0.0'
         user_agent = (request.META.get('HTTP_USER_AGENT', '') if request else '')[:255]
 
-        # Check if user exists
         try:
             user = User.objects.get(email=email)
         except User.DoesNotExist:
@@ -89,31 +87,26 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
                 'detail': 'Invalid email or password.'
             })
 
-        # Check if account is locked
         if user.is_account_locked:
             raise serializers.ValidationError({
                 'detail': 'Account is temporarily locked due to too many failed login attempts. Please try again later.'
             })
 
-        # Check if account is active
         if not user.is_active:
             raise serializers.ValidationError({
                 'detail': 'This account has been deactivated.'
             })
 
-        # Check if account is suspended
         if user.status == 'suspended':
             raise serializers.ValidationError({
                 'detail': 'Your account has been suspended. Please contact support for more information.'
             })
 
-        # Check if user registered via OAuth and has no password
         if user.google_id and not user.has_usable_password():
             raise serializers.ValidationError({
                 'detail': 'This account was created with Google Sign-In. Please use "Continue with Google" to log in.'
             })
 
-        # Authenticate
         auth_user = authenticate(
             request=self.context.get('request'),
             email=email,
@@ -121,7 +114,6 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         )
 
         if not auth_user:
-            # Increment failed login attempt — user already fetched above
             user.increment_failed_login()
             LoginHistory.objects.create(
                 user=user,
@@ -135,13 +127,11 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
                 'detail': 'Invalid email or password.'
             })
 
-        # Check email verification
         if not user.is_email_verified:
             raise serializers.ValidationError({
                 'detail': 'Please verify your email address before logging in.'
             })
 
-        # Reset failed login counter and record successful login
         user.update_last_login(ip_address)
         LoginHistory.objects.create(
             user=user,
@@ -151,7 +141,6 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
             success=True,
         )
 
-        # Generate tokens
         refresh = RefreshToken.for_user(user)
 
         return {
@@ -169,9 +158,8 @@ class UserSerializer(serializers.ModelSerializer):
     full_name = serializers.CharField(read_only=True)
     kyc_status = serializers.SerializerMethodField()
     has_password = serializers.SerializerMethodField()
-    # Phase 32-01: resolved display URL (avatar → SSO/uploaded → KYC → None). The raw
-    # `avatar` file field is kept below so existing consumers don't break, but new
-    # code should read avatar_url.
+    # Resolved display URL (avatar → SSO/uploaded → KYC → None). The raw `avatar`
+    # file field stays for existing consumers; new code should read avatar_url.
     avatar_url = serializers.ReadOnlyField()
 
     class Meta:
@@ -313,17 +301,12 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
             # The DB stores only the SHA-256 hash — the raw token must travel via task argument.
             user._raw_verification_token = user.generate_email_verification_token()
 
-            # Create user profile
             UserProfile.objects.create(user=user)
 
-            # Create role-specific KYC profile (both require admin approval)
             if role == User.Role.EAGLE:
-                # Create MentorKYC for Eagle (mentor) users
                 MentorKYC.objects.create(user=user)
             elif role == User.Role.EAGLET:
-                # Create MenteeKYC for Eaglet (mentee) users (NEW: requires approval)
                 MenteeKYC.objects.create(user=user)
-                # Also create legacy EagletProfile for backward compatibility
                 EagletProfile.objects.create(user=user)
 
         return user
@@ -445,10 +428,6 @@ class UserProfileSerializer(serializers.ModelSerializer):
         ]
 
 
-# =============================================================================
-# MENTOR KYC SERIALIZERS
-# =============================================================================
-
 class MentorKYCSerializer(PrivateDocumentFieldsMixin, serializers.ModelSerializer):
     """
     Full KYC serializer for reading and updating KYC data.
@@ -464,20 +443,14 @@ class MentorKYCSerializer(PrivateDocumentFieldsMixin, serializers.ModelSerialize
         model = MentorKYC
         fields = [
             'id', 'status', 'current_step', 'completion_percentage', 'is_complete',
-            # User info (read-only)
             'user_first_name', 'user_last_name', 'user_date_of_birth',
-            # Step 1: Personal Identification
             'government_id', 'government_id_type', 'government_id_verified',
-            # Step 2: Ministry Background
             'church_name', 'church_role', 'years_of_service',
             'spiritual_testimony', 'recommendation_letter',
-            # Step 3: Professional Experience
             'area_of_expertise', 'current_occupation',
             'linkedin_url', 'mentorship_interests',
-            # Step 4: Consent & Submission
             'background_check_consent', 'code_of_conduct_agreed',
             'statement_of_faith_agreed', 'digital_signature', 'consent_date',
-            # Timestamps
             'submitted_at', 'reviewed_at', 'rejection_reason',
             'created_at', 'updated_at',
         ]
@@ -730,7 +703,6 @@ class MentorKYCDetailSerializer(PrivateDocumentFieldsMixin, serializers.ModelSer
     Detailed serializer for admin to review a single KYC application.
     """
 
-    # User information
     user_id = serializers.UUIDField(source='user.id', read_only=True)
     user_email = serializers.CharField(source='user.email', read_only=True)
     user_full_name = serializers.CharField(source='user.full_name', read_only=True)
@@ -743,20 +715,16 @@ class MentorKYCDetailSerializer(PrivateDocumentFieldsMixin, serializers.ModelSer
     user_is_email_verified = serializers.BooleanField(source='user.is_email_verified', read_only=True)
     user_created_at = serializers.DateTimeField(source='user.created_at', read_only=True)
 
-    # Computed fields
     completion_percentage = serializers.IntegerField(read_only=True)
     is_complete = serializers.BooleanField(read_only=True)
     days_pending = serializers.SerializerMethodField()
 
-    # Reviewer info
     reviewed_by_name = serializers.CharField(source='reviewed_by.full_name', read_only=True, allow_null=True)
 
-    # User status & suspension info
     user_status = serializers.CharField(source='user.status', read_only=True)
     suspension_reason = serializers.CharField(source='user.suspension_reason', read_only=True)
     suspended_at = serializers.DateTimeField(source='user.suspended_at', read_only=True)
 
-    # Expose display_picture and cv as URL strings for frontend
     display_picture_url = serializers.SerializerMethodField()
     cv_url = serializers.SerializerMethodField()
 
@@ -764,15 +732,12 @@ class MentorKYCDetailSerializer(PrivateDocumentFieldsMixin, serializers.ModelSer
         model = MentorKYC
         fields = [
             'id',
-            # User info
             'user_id', 'user_email', 'user_full_name', 'user_first_name', 'user_last_name',
             'user_phone_number', 'user_avatar', 'user_profile_picture_url',
             'user_date_of_birth', 'user_is_email_verified', 'user_created_at',
             'user_status', 'suspension_reason', 'suspended_at',
-            # NEW: Personal Information (PM Requirements)
             'display_picture', 'display_picture_url',
             'location', 'national_id_number', 'marital_status', 'employment_status',
-            # NEW: Professional Profile (PM Requirements)
             'profile_description', 'cv', 'cv_url', 'mentorship_types',
             # LEGACY: Personal Identification
             'government_id', 'government_id_type', 'government_id_verified',
@@ -785,7 +750,6 @@ class MentorKYCDetailSerializer(PrivateDocumentFieldsMixin, serializers.ModelSer
             # LEGACY: Consent
             'background_check_consent', 'code_of_conduct_agreed',
             'statement_of_faith_agreed', 'digital_signature', 'consent_date',
-            # Status & Review
             'status', 'current_step', 'completion_percentage', 'is_complete',
             'submitted_at', 'reviewed_at', 'reviewed_by', 'reviewed_by_name',
             'review_notes', 'rejection_reason', 'days_pending',
@@ -852,10 +816,6 @@ class ResendVerificationSerializer(serializers.Serializer):
         return value.lower()
 
 
-# =============================================================================
-# EAGLET (MENTEE) PROFILE SERIALIZERS
-# =============================================================================
-
 class EagletProfileSerializer(serializers.ModelSerializer):
     """
     Full Eaglet profile serializer for reading and updating profile data.
@@ -870,17 +830,11 @@ class EagletProfileSerializer(serializers.ModelSerializer):
         model = EagletProfile
         fields = [
             'id',
-            # User info (read-only)
             'user_first_name', 'user_last_name', 'user_email',
-            # Personal info
             'age_group',
-            # Educational background
             'educational_level', 'field_of_study', 'institution',
-            # Mentorship preferences
             'interests', 'goals', 'preferred_mentor_expertise',
-            # Profile content
             'bio', 'expectations',
-            # Tracking
             'onboarding_completed', 'onboarding_completed_at',
             'profile_completeness',
             'created_at', 'updated_at',
@@ -897,14 +851,12 @@ class EagletOnboardingSerializer(serializers.Serializer):
     Serializer for eaglet onboarding - all optional fields for profile setup.
     """
 
-    # Personal info
     age_group = serializers.ChoiceField(
         choices=AGE_GROUP_CHOICES,
         required=False,
         allow_blank=True
     )
 
-    # Educational background
     educational_level = serializers.ChoiceField(
         choices=EDUCATIONAL_LEVEL_CHOICES,
         required=False,
@@ -913,7 +865,6 @@ class EagletOnboardingSerializer(serializers.Serializer):
     field_of_study = serializers.CharField(max_length=200, required=False, allow_blank=True)
     institution = serializers.CharField(max_length=200, required=False, allow_blank=True)
 
-    # Mentorship preferences
     interests = serializers.ListField(
         child=serializers.ChoiceField(choices=MENTORSHIP_INTEREST_CHOICES),
         required=False,
@@ -930,7 +881,6 @@ class EagletOnboardingSerializer(serializers.Serializer):
         max_length=5
     )
 
-    # Profile content
     bio = serializers.CharField(max_length=500, required=False, allow_blank=True)
     expectations = serializers.CharField(max_length=1000, required=False, allow_blank=True)
 
@@ -969,7 +919,6 @@ class EagletCompleteOnboardingSerializer(serializers.Serializer):
         max_length=5
     )
 
-    # Optional fields
     field_of_study = serializers.CharField(max_length=200, required=False, allow_blank=True)
     institution = serializers.CharField(max_length=200, required=False, allow_blank=True)
     preferred_mentor_expertise = serializers.ListField(
@@ -992,10 +941,6 @@ class EagletCompleteOnboardingSerializer(serializers.Serializer):
         return eaglet_profile
 
 
-# =============================================================================
-# MENTEE KYC SERIALIZERS (NEW - Admin Approval Required)
-# =============================================================================
-
 class MenteeKYCSerializer(PrivateDocumentFieldsMixin, serializers.ModelSerializer):
     """
     Full KYC serializer for reading and updating Mentee KYC data.
@@ -1011,20 +956,13 @@ class MenteeKYCSerializer(PrivateDocumentFieldsMixin, serializers.ModelSerialize
         model = MenteeKYC
         fields = [
             'id', 'status', 'completion_percentage', 'is_complete',
-            # User info (read-only)
             'user_first_name', 'user_last_name', 'user_email',
-            # Personal Information
             'display_picture', 'national_id_number', 'marital_status',
             'country', 'city', 'location',
-            # Contact
             'phone_number',
-            # Professional
             'employment_status', 'linkedin_url', 'cv',
-            # Profile
             'bio',
-            # Preferences
             'mentorship_types',
-            # Timestamps
             'submitted_at', 'reviewed_at', 'rejection_reason',
             'created_at', 'updated_at',
         ]
@@ -1039,7 +977,6 @@ class MenteeKYCUpdateSerializer(serializers.Serializer):
     Serializer for updating Mentee KYC data.
     """
 
-    # Personal Information
     national_id_number = serializers.CharField(max_length=50, required=False)
     marital_status = serializers.ChoiceField(
         choices=MARITAL_STATUS_CHOICES,
@@ -1049,20 +986,16 @@ class MenteeKYCUpdateSerializer(serializers.Serializer):
     city = serializers.CharField(max_length=100, required=False)
     location = serializers.CharField(max_length=200, required=False, allow_blank=True)
 
-    # Contact
     phone_number = serializers.CharField(max_length=20, required=False)
 
-    # Professional
     employment_status = serializers.ChoiceField(
         choices=EMPLOYMENT_STATUS_CHOICES,
         required=False
     )
     linkedin_url = serializers.URLField(required=False, allow_blank=True)
 
-    # Profile
     bio = serializers.CharField(min_length=50, required=False)
 
-    # Preferences
     mentorship_types = serializers.ListField(
         child=serializers.ChoiceField(choices=MENTORSHIP_TYPE_CHOICES),
         min_length=1,
@@ -1142,7 +1075,6 @@ class MenteeKYCDetailSerializer(PrivateDocumentFieldsMixin, serializers.ModelSer
     Detailed serializer for admin to review a single Mentee KYC application.
     """
 
-    # User information
     user_id = serializers.UUIDField(source='user.id', read_only=True)
     user_email = serializers.CharField(source='user.email', read_only=True)
     user_full_name = serializers.CharField(source='user.full_name', read_only=True)
@@ -1151,15 +1083,12 @@ class MenteeKYCDetailSerializer(PrivateDocumentFieldsMixin, serializers.ModelSer
     user_is_email_verified = serializers.BooleanField(source='user.is_email_verified', read_only=True)
     user_created_at = serializers.DateTimeField(source='user.created_at', read_only=True)
 
-    # Computed fields
     completion_percentage = serializers.IntegerField(read_only=True)
     is_complete = serializers.BooleanField(read_only=True)
     days_pending = serializers.SerializerMethodField()
 
-    # Reviewer info
     reviewed_by_name = serializers.CharField(source='reviewed_by.full_name', read_only=True, allow_null=True)
 
-    # User status & suspension info
     user_status = serializers.CharField(source='user.status', read_only=True)
     suspension_reason = serializers.CharField(source='user.suspension_reason', read_only=True)
     suspended_at = serializers.DateTimeField(source='user.suspended_at', read_only=True)
@@ -1168,22 +1097,15 @@ class MenteeKYCDetailSerializer(PrivateDocumentFieldsMixin, serializers.ModelSer
         model = MenteeKYC
         fields = [
             'id',
-            # User info
             'user_id', 'user_email', 'user_full_name', 'user_first_name', 'user_last_name',
             'user_is_email_verified', 'user_created_at',
             'user_status', 'suspension_reason', 'suspended_at',
-            # Personal Information
             'display_picture', 'national_id_number', 'marital_status',
             'country', 'city', 'location',
-            # Contact
             'phone_number',
-            # Professional
             'employment_status', 'linkedin_url', 'cv',
-            # Profile
             'bio',
-            # Preferences
             'mentorship_types',
-            # Status & Review
             'status', 'completion_percentage', 'is_complete',
             'submitted_at', 'reviewed_at', 'reviewed_by', 'reviewed_by_name',
             'review_notes', 'rejection_reason', 'days_pending',
@@ -1198,10 +1120,6 @@ class MenteeKYCDetailSerializer(PrivateDocumentFieldsMixin, serializers.ModelSer
             return delta.days
         return None
 
-
-# =============================================================================
-# NEW MENTOR KYC SERIALIZERS (Updated with PM requirements)
-# =============================================================================
 
 class MentorKYCNewSerializer(PrivateDocumentFieldsMixin, serializers.ModelSerializer):
     """
@@ -1219,18 +1137,13 @@ class MentorKYCNewSerializer(PrivateDocumentFieldsMixin, serializers.ModelSerial
         model = MentorKYC
         fields = [
             'id', 'status', 'completion_percentage', 'is_complete',
-            # User info (read-only)
             'user_first_name', 'user_last_name', 'user_email', 'user_phone_number',
-            # NEW: Personal Information
             'display_picture', 'location', 'national_id_number',
             'marital_status', 'employment_status',
-            # NEW: Professional Profile
             'profile_description', 'cv', 'linkedin_url',
-            # NEW: Specialization
             'mentorship_types',
-            # Mentor Code of Conduct signed record (Phase 21-03)
+            # Mentor Code of Conduct signed record
             'code_of_conduct_version', 'code_of_conduct_text',
-            # Timestamps
             'submitted_at', 'reviewed_at', 'rejection_reason',
             'created_at', 'updated_at',
         ]
@@ -1245,7 +1158,6 @@ class MentorKYCNewUpdateSerializer(serializers.Serializer):
     Serializer for updating Mentor KYC data (NEW PM requirements).
     """
 
-    # Personal Information
     location = serializers.CharField(max_length=200, required=False)
     national_id_number = serializers.CharField(max_length=50, required=False)
     marital_status = serializers.ChoiceField(
@@ -1257,14 +1169,11 @@ class MentorKYCNewUpdateSerializer(serializers.Serializer):
         required=False
     )
 
-    # Contact (saved on User model)
     phone_number = serializers.CharField(max_length=20, required=False)
 
-    # Professional Profile
     profile_description = serializers.CharField(min_length=100, required=False)
     linkedin_url = serializers.URLField(required=False, allow_blank=True)
 
-    # Specialization
     mentorship_types = serializers.ListField(
         child=serializers.ChoiceField(choices=MENTORSHIP_TYPE_CHOICES),
         min_length=1,
@@ -1272,7 +1181,6 @@ class MentorKYCNewUpdateSerializer(serializers.Serializer):
         required=False
     )
 
-    # Mentor Code of Conduct — immutable signed-copy capture (Phase 21-03)
     code_of_conduct_version = serializers.CharField(
         max_length=40, required=False, allow_blank=True
     )
@@ -1291,7 +1199,6 @@ class MentorKYCNewUpdateSerializer(serializers.Serializer):
         kyc_update_fields = []
         user_update_fields = []
 
-        # Update KYC fields
         for field in ['location', 'national_id_number', 'marital_status',
                       'employment_status', 'profile_description',
                       'linkedin_url', 'mentorship_types',
@@ -1300,7 +1207,6 @@ class MentorKYCNewUpdateSerializer(serializers.Serializer):
                 setattr(mentor_kyc, field, self.validated_data[field])
                 kyc_update_fields.append(field)
 
-        # Update User fields
         if 'phone_number' in self.validated_data:
             user.phone_number = self.validated_data['phone_number']
             user_update_fields.append('phone_number')
@@ -1329,10 +1235,6 @@ class MentorAvailabilitySerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError('start_time must be before end_time.')
         return attrs
 
-
-# =============================================================================
-# Account Settings Serializers (Phase 11-02)
-# =============================================================================
 
 class EmailChangeRequestSerializer(serializers.Serializer):
     new_email = serializers.EmailField()

@@ -30,10 +30,6 @@ from .models_program import (
 )
 
 
-# ---------------------------------------------------------------------------
-# Lightweight user serializer for nesting
-# ---------------------------------------------------------------------------
-
 class UserMinimalSerializer(serializers.ModelSerializer):
     """Minimal user representation for nested serializers."""
 
@@ -56,11 +52,6 @@ class UserMinimalSerializer(serializers.ModelSerializer):
         return obj.avatar_url
 
 
-# ---------------------------------------------------------------------------
-# Mentor profile (Phase 28-01) — embedded in nest discovery so the mentee
-# browse card can render person-first mentor data sourced from MentorKYC.
-# ---------------------------------------------------------------------------
-
 class MentorProfileSerializer(serializers.Serializer):
     """Read-only view of a mentor's KYC-sourced public profile."""
 
@@ -79,10 +70,6 @@ class MentorProfileSerializer(serializers.Serializer):
     def get_kyc_verified(self, obj):
         return getattr(obj, "status", None) == "approved"
 
-
-# ---------------------------------------------------------------------------
-# Nest
-# ---------------------------------------------------------------------------
 
 class NestListSerializer(serializers.ModelSerializer):
     """Compact nest representation for list views."""
@@ -217,10 +204,6 @@ class NestCreateSerializer(serializers.ModelSerializer):
         return value
 
 
-# ---------------------------------------------------------------------------
-# Membership
-# ---------------------------------------------------------------------------
-
 class MembershipSerializer(serializers.ModelSerializer):
     """Read-only membership with nested user, points, and current module."""
 
@@ -267,10 +250,6 @@ class MembershipSerializer(serializers.ModelSerializer):
         return None
 
 
-# ---------------------------------------------------------------------------
-# Mentorship Request
-# ---------------------------------------------------------------------------
-
 class MentorshipRequestSerializer(serializers.ModelSerializer):
     """Read representation of a mentorship request."""
 
@@ -286,10 +265,6 @@ class MentorshipRequestSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-
-# ---------------------------------------------------------------------------
-# Nest Post & Comment
-# ---------------------------------------------------------------------------
 
 class ReplySerializer(serializers.ModelSerializer):
     """Flat reply serializer — no further nesting."""
@@ -378,10 +353,6 @@ class MediaUploadResponseSerializer(serializers.Serializer):
     type = serializers.ChoiceField(choices=["image", "video", "file"])
 
 
-# ---------------------------------------------------------------------------
-# Nest Resource
-# ---------------------------------------------------------------------------
-
 class NestResourceSerializer(serializers.ModelSerializer):
     """Resource serializer."""
 
@@ -404,10 +375,6 @@ class NestResourceCreateSerializer(serializers.Serializer):
     file_type = serializers.ChoiceField(choices=NestResource.FileType.choices)
     file_size = serializers.IntegerField(min_value=0, default=0)
 
-
-# ---------------------------------------------------------------------------
-# Nest Event
-# ---------------------------------------------------------------------------
 
 class NestEventSerializer(serializers.ModelSerializer):
     """Event serializer."""
@@ -440,11 +407,6 @@ class NestEventCreateSerializer(serializers.Serializer):
         if value <= timezone.now() and not unchanged:
             raise serializers.ValidationError("Choose a date and time in the future.")
         return value
-
-
-# ---------------------------------------------------------------------------
-# Program serializers (plan 14-01)
-# ---------------------------------------------------------------------------
 
 
 class ProgramObjectiveRuleSerializer(serializers.ModelSerializer):
@@ -507,11 +469,6 @@ class ProgramWriteSerializer(serializers.ModelSerializer):
         if instance and instance.status == Program.Status.ARCHIVED and value != Program.Status.ARCHIVED:
             raise serializers.ValidationError("Archived programs cannot be reactivated.")
         return value
-
-
-# ---------------------------------------------------------------------------
-# Program enrollment serializers (plan 14-02)
-# ---------------------------------------------------------------------------
 
 
 class ProgramEnrollmentSerializer(serializers.ModelSerializer):
@@ -580,11 +537,6 @@ class ProgramExitRequestSerializer(serializers.ModelSerializer):
             "decided_at", "decision_note", "created_at", "updated_at",
         ]
         read_only_fields = fields
-
-
-# ---------------------------------------------------------------------------
-# MenteeLevelConfig (plan 14-04)
-# ---------------------------------------------------------------------------
 
 
 class MenteeLevelConfigSerializer(serializers.ModelSerializer):

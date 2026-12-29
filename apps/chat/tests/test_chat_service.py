@@ -112,7 +112,6 @@ class TestGetMessages:
     def test_cursor_pagination(self, eagle, eaglet):
         conv = ChatService.get_or_create_dm(eagle, eaglet)
         msgs = [ChatService.create_message(conv, eagle, f"msg {i}") for i in range(5)]
-        # Get messages before the 4th message
         result = ChatService.get_messages(conv, eagle, before_id=msgs[3].id, limit=10)
         assert [m.content for m in result] == ["msg 0", "msg 1", "msg 2"]
 

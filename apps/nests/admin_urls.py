@@ -17,7 +17,6 @@ urlpatterns = [
         MenteeLevelConfigViewSet.as_view({"get": "list", "patch": "bulk_update"}),
         name="admin-mentee-levels",
     ),
-    # Phase 27-01: admin nest oversight (superadmin only).
     path(
         "nests/",
         AdminNestViewSet.as_view({"get": "list", "post": "create"}),

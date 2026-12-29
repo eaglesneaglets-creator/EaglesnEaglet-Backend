@@ -4,9 +4,6 @@ User App Constants
 Choices and constants for the users app.
 """
 
-# =============================================================================
-# MENTORSHIP TYPE CHOICES (Shared for both Mentors and Mentees)
-# =============================================================================
 MENTORSHIP_TYPE_CHOICES = [
     ('career_growth', 'Career Growth'),
     ('leadership', 'Leadership Development'),
@@ -16,9 +13,6 @@ MENTORSHIP_TYPE_CHOICES = [
     ('spirituality', 'Spirituality'),
 ]
 
-# =============================================================================
-# MARITAL STATUS CHOICES
-# =============================================================================
 MARITAL_STATUS_CHOICES = [
     ('single', 'Single'),
     ('married', 'Married'),
@@ -26,9 +20,6 @@ MARITAL_STATUS_CHOICES = [
     ('widowed', 'Widowed'),
 ]
 
-# =============================================================================
-# EMPLOYMENT STATUS CHOICES
-# =============================================================================
 EMPLOYMENT_STATUS_CHOICES = [
     ('employed', 'Employed'),
     ('self_employed', 'Self-Employed'),
@@ -36,9 +27,6 @@ EMPLOYMENT_STATUS_CHOICES = [
     ('unemployed', 'Unemployed'),
 ]
 
-# =============================================================================
-# APPROVAL STATUS CHOICES (For KYC)
-# =============================================================================
 APPROVAL_STATUS_CHOICES = [
     ('pending', 'Pending Review'),
     ('approved', 'Approved'),
@@ -46,9 +34,6 @@ APPROVAL_STATUS_CHOICES = [
     ('changes_requested', 'Changes Requested'),
 ]
 
-# =============================================================================
-# LEGACY CHOICES (Kept for backward compatibility)
-# =============================================================================
 EXPERTISE_CHOICES = [
     # Display labels renamed for professional/educational tone (values are
     # stored in the DB — never change the value side).
@@ -81,9 +66,6 @@ MENTORSHIP_INTEREST_CHOICES = [
     ('communication_skills', 'Communication Skills'),
 ]
 
-# =============================================================================
-# KYC STATUS CHOICES
-# =============================================================================
 KYC_STATUS_CHOICES = [
     ('draft', 'Draft'),
     ('submitted', 'Submitted'),
@@ -93,9 +75,6 @@ KYC_STATUS_CHOICES = [
     ('requires_changes', 'Requires Changes'),
 ]
 
-# =============================================================================
-# FILE UPLOAD SETTINGS
-# =============================================================================
 MAX_CV_SIZE_MB = 5
 # 5 MB, not 2: KYC display pictures are usually shot on a phone, and a modern
 # phone photo is 3-8 MB. A 2 MB cap rejected ordinary ID/selfie uploads on the
@@ -107,25 +86,17 @@ MAX_IMAGE_SIZE_MB = 5
 ALLOWED_CV_EXTENSIONS = ['pdf', 'docx']
 ALLOWED_IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp']
 
-# Legacy settings (kept for backward compatibility)
-MAX_GOVERNMENT_ID_SIZE = 10 * 1024 * 1024  # 10 MB
-MAX_RECOMMENDATION_LETTER_SIZE = 10 * 1024 * 1024  # 10 MB
+MAX_GOVERNMENT_ID_SIZE = 10 * 1024 * 1024
+MAX_RECOMMENDATION_LETTER_SIZE = 10 * 1024 * 1024
 ALLOWED_DOCUMENT_TYPES = ['application/pdf', 'image/jpeg', 'image/png']
 ALLOWED_DOCUMENT_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png']
 
-# =============================================================================
-# PROFILE DESCRIPTION LIMITS
-# =============================================================================
 MIN_PROFILE_DESCRIPTION_LENGTH = 100  # characters for mentors
 MIN_BIO_LENGTH = 50  # characters for mentees
 
-# Legacy settings
 MIN_TESTIMONY_LENGTH = 100  # characters
 MAX_TESTIMONY_LENGTH = 2500  # characters (~500 words)
 
-# =============================================================================
-# EAGLET (MENTEE) CONSTANTS
-# =============================================================================
 EDUCATIONAL_LEVEL_CHOICES = [
     ('high_school', 'High School'),
     ('undergraduate', 'Undergraduate'),
@@ -153,9 +124,6 @@ AGE_GROUP_CHOICES = [
     ('45_plus', '45+ years'),
 ]
 
-# =============================================================================
-# EMAIL SUBJECTS
-# =============================================================================
 EMAIL_SUBJECTS = {
     'verification': 'Verify your Eagles & Eaglets account',
     'welcome': 'Welcome to Eagles & Eaglets!',
@@ -165,7 +133,6 @@ EMAIL_SUBJECTS = {
     'kyc_rejected': 'Update Required: Your Mentor Application',
     'kyc_changes_requested': 'Action Required: Update Your Mentor Application',
     'password_reset': 'Reset your Eagles & Eaglets password',
-    # New profile emails (for both roles)
     'profile_submitted': 'Your Profile is Under Review',
     'mentor_approved': 'Congratulations! You are now an Eagle Mentor',
     'mentee_approved': 'Welcome! Your Eaglet Profile is Approved',

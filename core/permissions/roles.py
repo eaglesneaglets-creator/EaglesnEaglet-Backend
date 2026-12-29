@@ -134,7 +134,6 @@ class IsNestMember(BasePermission):
         if is_member:
             return True
 
-        # Allow nest owner
         return Nest.objects.filter(
             pk=nest_id,
             eagle=request.user,

@@ -38,8 +38,6 @@ logger = logging.getLogger(__name__)
 User = get_user_model()
 
 
-# ─── Errors ──────────────────────────────────────────────────────────────────
-
 class AdminRoleError(Exception):
     """Base for all admin-role flow errors."""
     code: str = "admin_role_error"
@@ -75,9 +73,7 @@ class InviteError(AdminRoleError):
         self.code = code
 
 
-# ─── Helpers ─────────────────────────────────────────────────────────────────
-
-FIRST_ADMIN_SESSION_TTL = 60 * 60 * 24  # 24h
+FIRST_ADMIN_SESSION_TTL = 60 * 60 * 24
 
 
 def first_admin_session_key(user_id) -> str:
@@ -104,14 +100,10 @@ def _pending_kyc_reviews_for(user) -> list[str]:
     return []
 
 
-# ─── Eligibility ─────────────────────────────────────────────────────────────
-
 def get_eligibility(user) -> dict:
     """Wrapper around User.can_request_admin() for service-layer parity."""
     return user.can_request_admin()
 
-
-# ─── EOI flow ────────────────────────────────────────────────────────────────
 
 @dataclass
 class EOIResult:
@@ -209,8 +201,6 @@ def reject_eoi(*, actor, request_id, note: str) -> AdminRoleRequest:
     return req
 
 
-# ─── Invite flow ─────────────────────────────────────────────────────────────
-
 def send_invite(*, actor, email: str, message: str = "") -> tuple[AdminInvite, str]:
     """Create a hashed-token invite.
 
@@ -307,8 +297,6 @@ def accept_invite(*, user, token: str) -> AdminInvite:
 
     return invite
 
-
-# ─── Revocation ──────────────────────────────────────────────────────────────
 
 def revoke_admin(*, actor, target_id, reason: str) -> User:
     """Admin demotes another admin. Body requires reason."""
@@ -419,8 +407,6 @@ def transfer_superadmin(*, actor, successor_id, reason: str = "") -> User:
     return successor
 
 
-# ─── Internals ───────────────────────────────────────────────────────────────
-
 def _grant_admin(*, target, actor, source, reason: str) -> None:
     """
     Promote ``target`` to platform admin (not superadmin). Invited admins and
@@ -473,9 +459,8 @@ def _revoke_admin(*, target, actor, action, source, reason: str) -> User:
     return target
 
 
-# ─── Notifications ───────────────────────────────────────────────────────────
-# All admin-role emails use the shared themed templates under templates/emails/.
-# Failures are logged but never block the flow — the audit row is the source
+# All admin-role emails use the shared templates under templates/emails/.
+# Failures are logged but never block the flow: the audit row is the source
 # of truth.
 
 def _frontend_url() -> str:
@@ -594,7 +579,6 @@ def _notify_promoted(*, target: User) -> None:
 def _notify_demoted(*, target: User, actor: Optional[User]) -> None:
     actor_name = actor.full_name if (actor and actor.id != target.id) else None
 
-    # 1. Email to the demoted user.
     _send_themed_email(
         subject="Your admin role has been revoked",
         template="emails/admin_role_demoted.html",
@@ -607,7 +591,6 @@ def _notify_demoted(*, target: User, actor: Optional[User]) -> None:
         recipients=[target.email],
     )
 
-    # 2. Email to remaining admins.
     remaining_count = _admin_pool_count()
     _send_themed_email(
         subject=f"Admin team update: {target.full_name} removed",

@@ -79,10 +79,8 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampMixin):
         NEST_ONLY = 'nest_only', 'Nest Only'
         PRIVATE = 'private', 'Private'
 
-    # Primary identifier
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
-    # Authentication fields
     email = models.EmailField(
         unique=True,
         db_index=True,
@@ -90,7 +88,6 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampMixin):
     )
     is_email_verified = models.BooleanField(default=False)
 
-    # Profile fields
     first_name = models.CharField(max_length=50)
     last_name = models.CharField(max_length=50)
     phone_number = models.CharField(
@@ -101,7 +98,6 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampMixin):
     )
     is_phone_verified = models.BooleanField(default=False)
 
-    # Role and permissions
     role = models.CharField(
         max_length=10,
         choices=Role.choices,
@@ -113,7 +109,6 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampMixin):
         default=Status.PENDING_VERIFICATION
     )
 
-    # Profile image
     avatar = models.ImageField(
         upload_to='eaglesneaglets/images/profile_pictures/',
         blank=True,
@@ -125,7 +120,6 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampMixin):
         help_text='External profile picture URL (from OAuth providers)'
     )
 
-    # OAuth fields
     google_id = models.CharField(
         max_length=100,
         blank=True,
@@ -133,25 +127,21 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampMixin):
         help_text='Google OAuth user ID'
     )
 
-    # Bio and additional info
     bio = models.TextField(max_length=500, blank=True)
     date_of_birth = models.DateField(null=True, blank=True)
 
-    # Privacy
     profile_visibility = models.CharField(
         max_length=10,
         choices=Visibility.choices,
         default=Visibility.PUBLIC,
     )
 
-    # Django admin fields
     is_staff = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
 
-    # Platform admin role (plan 18-01). Stacks on top of `role` so an
-    # Eagle mentor can also have platform-admin privileges without losing
-    # their Nest, mentees, or program enrollments. Granted via the
-    # AdminRoleRequest / AdminInvite flow; revocable via the same surface.
+    # Stacks on top of `role` so an Eagle mentor can also have platform-admin
+    # privileges without losing their Nest, mentees, or program enrollments.
+    # Granted and revoked via the AdminRoleRequest / AdminInvite flow.
     is_platform_staff = models.BooleanField(
         default=False,
         help_text='Whether the user has elevated platform-admin privileges.',
@@ -162,7 +152,6 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampMixin):
     # device or browser. Written only via POST /auth/me/tours/.
     completed_tours = models.JSONField(default=list, blank=True)
 
-    # Security fields
     failed_login_attempts = models.PositiveIntegerField(default=0)
     last_failed_login = models.DateTimeField(null=True, blank=True)
     lockout_until = models.DateTimeField(null=True, blank=True)
@@ -170,19 +159,15 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampMixin):
     last_login_ip = models.GenericIPAddressField(null=True, blank=True)
     last_activity = models.DateTimeField(null=True, blank=True)
 
-    # Email verification
     email_verification_token = models.CharField(max_length=100, blank=True)
     email_verification_sent_at = models.DateTimeField(null=True, blank=True)
 
-    # Password reset
     password_reset_token = models.CharField(max_length=100, blank=True)
     password_reset_sent_at = models.DateTimeField(null=True, blank=True)
 
-    # Terms acceptance
     terms_accepted_at = models.DateTimeField(null=True, blank=True)
     privacy_accepted_at = models.DateTimeField(null=True, blank=True)
 
-    # Suspension / Revocation
     suspended_at = models.DateTimeField(null=True, blank=True)
     suspended_by = models.ForeignKey(
         'self', null=True, blank=True,
@@ -191,7 +176,6 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampMixin):
     )
     suspension_reason = models.TextField(blank=True)
 
-    # Soft delete
     deleted_at = models.DateTimeField(null=True, blank=True)
 
     objects = UserManager()
@@ -279,7 +263,7 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampMixin):
         # Three paths into admin privileges:
         #   - legacy seed admins with role='admin'
         #   - Django superusers
-        #   - stacked mentors granted via the AdminRoleRequest flow (plan 18)
+        #   - stacked mentors granted via the AdminRoleRequest flow
         return (
             self.role == self.Role.ADMIN
             or self.is_superuser
@@ -336,14 +320,11 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampMixin):
             reasons.extend(self._eaglet_admin_eligibility_reasons())
         else:
             reasons.append('Admin role applications are open to mentors and mentees only.')
-            # Short-circuit — the common-tail checks below assume an applicant context.
             return {'eligible': False, 'reasons': reasons}
 
         if self.is_platform_staff:
             reasons.append('You already hold admin privileges.')
 
-        # AdminRoleRequest is available via the module-level re-export
-        # at the bottom of this file — no local import needed.
         has_pending = AdminRoleRequest.objects.filter(
             user=self,
             status=AdminRoleRequest.Status.PENDING,
@@ -423,15 +404,12 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampMixin):
         lockout_minutes = security.get('LOCKOUT_DURATION_MINUTES', 30)
 
         with transaction.atomic():
-            # Atomic increment at the database level — prevents race conditions
             User.objects.filter(pk=self.pk).update(
                 failed_login_attempts=F('failed_login_attempts') + 1,
                 last_failed_login=timezone.now(),
             )
-            # Re-read the updated value from the database (not from stale Python object)
             self.refresh_from_db(fields=['failed_login_attempts', 'last_failed_login'])
 
-            # Check if lockout threshold has been reached
             if self.failed_login_attempts >= max_attempts:
                 self.lockout_until = timezone.now() + timezone.timedelta(minutes=lockout_minutes)
                 self.save(update_fields=['lockout_until'])
@@ -443,7 +421,6 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampMixin):
             last_failed_login=None,
             lockout_until=None,
         )
-        # Sync the Python object to match the database
         self.failed_login_attempts = 0
         self.last_failed_login = None
         self.lockout_until = None
@@ -472,7 +449,6 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampMixin):
         expiry_hours = security.get('EMAIL_VERIFICATION_EXPIRY_HOURS', 24)
 
         if self.email_verification_token == self._hash_token(token):
-            # Check if token is not expired
             if self.email_verification_sent_at:
                 expiry = self.email_verification_sent_at + timezone.timedelta(hours=expiry_hours)
                 if timezone.now() > expiry:
@@ -503,7 +479,6 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampMixin):
         expiry_minutes = security.get('PASSWORD_RESET_EXPIRY_MINUTES', 15)
 
         if self.password_reset_token == self._hash_token(token):
-            # Check if token is not expired
             if self.password_reset_sent_at:
                 expiry = self.password_reset_sent_at + timezone.timedelta(minutes=expiry_minutes)
                 if timezone.now() > expiry:
@@ -578,22 +553,18 @@ class UserProfile(TimestampMixin):
         related_name='profile'
     )
 
-    # Location
     city = models.CharField(max_length=100, blank=True)
     state = models.CharField(max_length=100, blank=True)
     country = models.CharField(max_length=100, default='Ghana')
 
-    # Professional info
     occupation = models.CharField(max_length=100, blank=True)
     organization = models.CharField(max_length=200, blank=True)
     linkedin_url = models.URLField(blank=True)
 
-    # Preferences
     notification_email = models.BooleanField(default=True)
     notification_sms = models.BooleanField(default=False)
     notification_push = models.BooleanField(default=True)
 
-    # Timezone preference — platform home is Accra, Ghana (GMT/UTC+0).
     timezone = models.CharField(max_length=50, default='Africa/Accra')
 
     class Meta:
@@ -687,19 +658,14 @@ class MentorKYC(TimestampMixin):
         REJECTED = 'rejected', 'Rejected'
         REQUIRES_CHANGES = 'requires_changes', 'Requires Changes'
 
-    # Primary identifier
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
-    # Link to user
     user = models.OneToOneField(
         User,
         on_delete=models.CASCADE,
         related_name='mentor_kyc'
     )
 
-    # =========================================================================
-    # NEW: Personal Information (PM Requirements)
-    # =========================================================================
     display_picture = models.URLField(
         blank=True,
         null=True,
@@ -729,9 +695,6 @@ class MentorKYC(TimestampMixin):
         help_text='Employment status'
     )
 
-    # =========================================================================
-    # NEW: Professional Profile (PM Requirements)
-    # =========================================================================
     profile_description = models.TextField(
         blank=True,
         help_text='Profile description / bio about mentor experience and expertise'
@@ -748,9 +711,6 @@ class MentorKYC(TimestampMixin):
         help_text='Types of mentorship offered (multi-select)'
     )
 
-    # =========================================================================
-    # LEGACY: Step 1: Personal Identification (kept for backward compatibility)
-    # =========================================================================
     government_id = models.FileField(
         upload_to='eaglesneaglets/documents/government_ids/',
         blank=True,
@@ -767,9 +727,6 @@ class MentorKYC(TimestampMixin):
     )
     government_id_verified = models.BooleanField(default=False)
 
-    # =========================================================================
-    # Step 2: Ministry Background
-    # =========================================================================
     church_name = models.CharField(
         max_length=200,
         blank=True,
@@ -797,9 +754,6 @@ class MentorKYC(TimestampMixin):
         help_text='Cloudinary secure_url of the recommendation letter'
     )
 
-    # =========================================================================
-    # Step 3: Professional Experience
-    # =========================================================================
     area_of_expertise = models.CharField(
         max_length=100,
         blank=True,
@@ -820,9 +774,6 @@ class MentorKYC(TimestampMixin):
         help_text='Topics comfortable mentoring in (stored as JSON array)'
     )
 
-    # =========================================================================
-    # Step 4: Consent & Submission
-    # =========================================================================
     background_check_consent = models.BooleanField(
         default=False,
         help_text='Consent to background check'
@@ -854,9 +805,6 @@ class MentorKYC(TimestampMixin):
         help_text='Immutable plain-text snapshot of the Mentor Code of Conduct as agreed at sign time'
     )
 
-    # =========================================================================
-    # Verification Tracking
-    # =========================================================================
     status = models.CharField(
         max_length=20,
         choices=VerificationStatus.choices,
@@ -965,11 +913,10 @@ class MentorKYC(TimestampMixin):
         Accepts either the NEW PM requirements OR the LEGACY requirements
         for backward compatibility with the existing KYC wizard.
         """
-        # Accept either new requirements OR legacy requirements
         if self.is_complete or self.is_legacy_complete:
             self.status = self.VerificationStatus.SUBMITTED
             self.submitted_at = timezone.now()
-            self.current_step = 4  # Mark as completed
+            self.current_step = 4
             self.save(update_fields=['status', 'submitted_at', 'current_step'])
             return True
         return False
@@ -986,7 +933,6 @@ class MentorKYC(TimestampMixin):
             self.reviewed_by = reviewer
             self.save(update_fields=['status', 'reviewed_at', 'reviewed_by'])
 
-            # Update user status to active
             self.user.status = User.Status.ACTIVE
             self.user.save(update_fields=['status'])
 
@@ -1034,19 +980,14 @@ class EagletProfile(TimestampMixin):
         AGE_35_44 = '35_44', '35-44 years'
         AGE_45_PLUS = '45_plus', '45+ years'
 
-    # Primary identifier
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
-    # Link to user
     user = models.OneToOneField(
         User,
         on_delete=models.CASCADE,
         related_name='eaglet_profile'
     )
 
-    # =========================================================================
-    # Personal Information
-    # =========================================================================
     age_group = models.CharField(
         max_length=20,
         choices=AgeGroup.choices,
@@ -1054,9 +995,6 @@ class EagletProfile(TimestampMixin):
         help_text='Age group for appropriate mentor matching'
     )
 
-    # =========================================================================
-    # Educational Background
-    # =========================================================================
     educational_level = models.CharField(
         max_length=20,
         choices=EducationalLevel.choices,
@@ -1074,9 +1012,6 @@ class EagletProfile(TimestampMixin):
         help_text='School, university, or workplace'
     )
 
-    # =========================================================================
-    # Mentorship Preferences
-    # =========================================================================
     interests = models.JSONField(
         default=list,
         blank=True,
@@ -1093,9 +1028,6 @@ class EagletProfile(TimestampMixin):
         help_text='Preferred mentor expertise areas (stored as JSON array)'
     )
 
-    # =========================================================================
-    # Profile Content
-    # =========================================================================
     bio = models.TextField(
         max_length=500,
         blank=True,
@@ -1107,9 +1039,6 @@ class EagletProfile(TimestampMixin):
         help_text='What you hope to gain from mentorship'
     )
 
-    # =========================================================================
-    # Tracking
-    # =========================================================================
     onboarding_completed = models.BooleanField(
         default=False,
         help_text='Whether the user has completed optional onboarding'
@@ -1165,19 +1094,14 @@ class MenteeKYC(TimestampMixin):
         REJECTED = 'rejected', 'Rejected'
         REQUIRES_CHANGES = 'requires_changes', 'Requires Changes'
 
-    # Primary identifier
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
-    # Link to user
     user = models.OneToOneField(
         User,
         on_delete=models.CASCADE,
         related_name='mentee_kyc'
     )
 
-    # =========================================================================
-    # Personal Information
-    # =========================================================================
     display_picture = models.URLField(
         blank=True,
         null=True,
@@ -1211,9 +1135,6 @@ class MenteeKYC(TimestampMixin):
         help_text='Additional address details (optional)'
     )
 
-    # =========================================================================
-    # Contact Information
-    # =========================================================================
     phone_number = models.CharField(
         max_length=20,
         blank=True,
@@ -1221,9 +1142,6 @@ class MenteeKYC(TimestampMixin):
         help_text='Phone number (Ghana format: +233 XX XXX XXXX)'
     )
 
-    # =========================================================================
-    # Professional & Background
-    # =========================================================================
     employment_status = models.CharField(
         max_length=30,
         choices=EMPLOYMENT_STATUS_CHOICES,
@@ -1242,26 +1160,17 @@ class MenteeKYC(TimestampMixin):
         help_text='Cloudinary secure_url of the CV'
     )
 
-    # =========================================================================
-    # Profile Description
-    # =========================================================================
     bio = models.TextField(
         blank=True,
         help_text='Personal bio / profile statement ("Write something about yourself — surprise us")'
     )
 
-    # =========================================================================
-    # Mentorship Preferences
-    # =========================================================================
     mentorship_types = models.JSONField(
         default=list,
         blank=True,
         help_text='Types of mentorship required (multi-select)'
     )
 
-    # =========================================================================
-    # Verification Tracking
-    # =========================================================================
     status = models.CharField(
         max_length=20,
         choices=VerificationStatus.choices,
@@ -1336,12 +1245,10 @@ class MenteeKYC(TimestampMixin):
             bool(self.employment_status),
             bool(self.bio),
             bool(self.mentorship_types),
-            # Optional fields (count as bonus)
             bool(self.linkedin_url),
             bool(self.cv),
             bool(self.location),
         ]
-        # Only count required fields (first 9)
         required_completed = sum(fields_to_check[:9])
         return int((required_completed / 9) * 100)
 
@@ -1366,7 +1273,6 @@ class MenteeKYC(TimestampMixin):
             self.reviewed_by = reviewer
             self.save(update_fields=['status', 'reviewed_at', 'reviewed_by'])
 
-            # Update user status to active
             self.user.status = User.Status.ACTIVE
             self.user.save(update_fields=['status'])
 
@@ -1463,9 +1369,7 @@ class EmailChangeRequest(TimestampMixin):
         return f"EmailChangeRequest(user={self.user_id}, new={self.new_email}, valid={self.is_valid})"
 
 
-# ─── Admin role management (plan 18-01) ──────────────────────────────────────
-# Re-export so Django auto-discovers the models and existing imports keep
-# working (`from apps.users.models import AdminRoleRequest`).
+# Re-exported so Django discovers the models.
 from .models_admin import (  # noqa: E402,F401
     AdminInvite,
     AdminRoleAudit,

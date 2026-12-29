@@ -21,11 +21,9 @@ from .views import (
     NestEnrollmentView,
 )
 
-# Top-level nest router
 router = DefaultRouter()
 router.register(r"", NestViewSet, basename="nest")
 
-# Nested routes under /nests/{nest_pk}/
 member_list = MembershipViewSet.as_view({"get": "list"})
 member_detail = MembershipViewSet.as_view({"delete": "destroy"})
 
@@ -60,7 +58,7 @@ nested_urlpatterns = [
     path("enroll/", NestEnrollmentView.as_view(), name="nest-enroll"),
 ]
 
-# Program routes (plan 14-01) — admin-only CRUD.
+# Program routes — admin-only CRUD.
 # Mounted under /nests/programs/ so they sit alongside the nest list routes
 # without colliding with the `<uuid:nest_pk>/` detail/nested paths above.
 program_list = ProgramViewSet.as_view({"get": "list", "post": "create"})

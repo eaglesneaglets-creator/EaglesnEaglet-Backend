@@ -42,7 +42,7 @@ def test_scoped_admin_denied_superadmin():
 
 
 def test_stacked_mentee_admin_passes_is_admin():
-    # Eaglet + platform_staff (plan 22) — same bug shape, mentee base role.
+    # Eaglet + platform_staff: same shape, mentee base role.
     u = _user(is_platform_staff=True, role="eaglet")
     assert IsAdmin().has_permission(_req(u), None) is True
     assert IsPlatformAdmin().has_permission(_req(u), None) is True

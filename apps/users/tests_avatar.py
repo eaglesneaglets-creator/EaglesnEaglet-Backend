@@ -76,10 +76,6 @@ def approved_mentor(mentor):
     return mentor
 
 
-# ---------------------------------------------------------------------------
-# AC-3: fallback chain (pure model logic — no HTTP)
-# ---------------------------------------------------------------------------
-
 def test_fallback_returns_none_when_nothing_set(user_factory):
     u = user_factory(email="empty@test.com", role="eaglet")
     # None, not '' — the frontend branches on falsiness to render initials.
@@ -132,10 +128,6 @@ def test_fallback_is_the_only_implementation():
     assert "obj.avatar_url" in code, "nests serializer must delegate to the property"
     assert "profile_picture_url" not in code, "fallback chain re-derived — keep one impl"
 
-
-# ---------------------------------------------------------------------------
-# AC-1 / AC-2 / AC-4: upload, delete, validation
-# ---------------------------------------------------------------------------
 
 def test_approved_kyc_user_can_upload_avatar(api_client, approved_mentor, fake_cloudinary):
     """THE headline fix: approval must not block a profile-picture change."""
@@ -227,10 +219,6 @@ def test_avatar_endpoint_requires_auth(api_client):
     assert api_client.post(AVATAR_URL, {}, format="multipart").status_code == 401
 
 
-# ---------------------------------------------------------------------------
-# AC-5: avatar_url exposed consistently
-# ---------------------------------------------------------------------------
-
 def test_me_payload_includes_avatar_url(api_client, approved_mentor):
     resp = _auth(api_client, approved_mentor).get(ME_URL)
     assert resp.status_code == 200
@@ -252,10 +240,6 @@ def test_nests_user_serializer_still_exposes_avatar_url(approved_mentor):
     data = UserMinimalSerializer(approved_mentor).data
     assert data["avatar_url"] == "https://cdn.example.com/kyc-verification-photo.jpg"
 
-
-# ---------------------------------------------------------------------------
-# AC-6: KYC immutability preserved
-# ---------------------------------------------------------------------------
 
 def test_kyc_picture_endpoint_still_blocks_approved_profiles(api_client, approved_mentor):
     """The old endpoint's approval lock is intentional and must NOT be weakened."""
