@@ -6,10 +6,11 @@ Views should delegate all domain logic here — thin views, fat services.
 """
 
 import logging
+from datetime import timedelta
 from typing import Optional
 
 from django.db import transaction
-from django.db.models import Exists, F, OuterRef, Prefetch
+from django.db.models import Exists, F, OuterRef, Prefetch, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import (
@@ -286,6 +287,10 @@ def _can_participate_in_nest(user, nest_id: str) -> bool:
 class CommunityService:
     """Handles Nest community features: posts, resources, events."""
 
+    # Attendance can be marked from shortly before an event until a day after it starts.
+    ATTENDANCE_OPENS = timedelta(minutes=15)
+    ATTENDANCE_CLOSES = timedelta(hours=24)
+
     @staticmethod
     def create_post(author, nest_id: str, data: dict) -> NestPost:
         """Create a post in a Nest feed."""
@@ -307,7 +312,7 @@ class CommunityService:
         return post
 
     @staticmethod
-    def get_nest_posts(nest_id: str, user=None):
+    def get_nest_posts(nest_id: str, user=None, search: str = ""):
         """Return posts for a Nest feed, newest first.
 
         When *user* is authenticated, annotates each post with ``liked_by_me``
@@ -318,6 +323,12 @@ class CommunityService:
             .select_related("author")
             .prefetch_related("comments__author")
         )
+        if search:
+            qs = qs.filter(
+                Q(content__icontains=search)
+                | Q(author__first_name__icontains=search)
+                | Q(author__last_name__icontains=search)
+            )
         if user is not None and user.is_authenticated:
             liked_by_user = NestPostLike.objects.filter(
                 post_id=OuterRef("pk"),
@@ -431,6 +442,7 @@ class CommunityService:
         )
 
     @staticmethod
+    @transaction.atomic
     def create_event(eagle, nest_id: str, data: dict) -> NestEvent:
         """Create a scheduled event in a Nest (Eagle only)."""
         try:
@@ -441,20 +453,85 @@ class CommunityService:
         if nest.eagle_id != eagle.id:
             raise PermissionDenied("Only the Nest owner can create events.")
 
-        return NestEvent.objects.create(
-            nest=nest, created_by=eagle, **data
+        event = NestEvent.objects.create(nest=nest, created_by=eagle, **data)
+        CommunityService._announce_event(event, "New event")
+        return event
+
+    @staticmethod
+    def get_owned_event(user, nest_id: str, event_id: str) -> NestEvent:
+        """Return an event the user may change, or raise."""
+        event = get_object_or_404(
+            NestEvent.objects.select_related("nest"), pk=event_id, nest_id=nest_id
+        )
+        if event.nest.eagle_id != user.id:
+            raise PermissionDenied("Only the Nest owner can change events.")
+        return event
+
+    @staticmethod
+    @transaction.atomic
+    def update_event(event: NestEvent, data: dict) -> NestEvent:
+        """Change an event. Members are told only if it moves to another time."""
+        moved = data.get("event_date", event.event_date) != event.event_date
+        for field, value in data.items():
+            setattr(event, field, value)
+        event.save()
+        CommunityService._announce_event(event, "Event rescheduled", notify=moved)
+        return event
+
+    @staticmethod
+    @transaction.atomic
+    def cancel_event(event: NestEvent) -> None:
+        upcoming = event.event_date > timezone.now()
+        CommunityService._announce_event(event, "Event cancelled", notify=upcoming)
+        event.delete()
+
+    @staticmethod
+    def _announce_event(event: NestEvent, headline: str, notify: bool = True) -> None:
+        """Refresh the mentor's dashboard and tell every active mentee."""
+        from apps.analytics.services import AnalyticsService
+        from apps.notifications.services import NotificationService
+
+        AnalyticsService.clear_dashboard_cache(str(event.nest.eagle_id), "eagle")
+        if not notify:
+            return
+        when = timezone.localtime(event.event_date).strftime("%a %d %b, %H:%M")
+        members = (
+            NestMembership.objects.filter(nest=event.nest, status="active")
+            .exclude(user_id=event.nest.eagle_id)
+            .select_related("user")
+        )
+        for membership in members:
+            NotificationService.create_notification(
+                recipient=membership.user,
+                notification_type="general",
+                title=f"{headline}: {event.title}"[:200],
+                message=f"{event.title}, {when} ({timezone.get_current_timezone_name()}), in {event.nest.name}.",
+                action_url=f"/eaglet/nest/{event.nest_id}",
+            )
+
+    @staticmethod
+    def get_nest_events(nest_id: str, user):
+        """Upcoming events, plus those still open for attendance.
+
+        Former members can read old posts but don't see meeting links.
+        """
+        if not _can_participate_in_nest(user, nest_id):
+            return NestEvent.objects.none()
+        from .models import EventAttendance
+
+        return (
+            NestEvent.objects.filter(
+                nest_id=nest_id,
+                event_date__gte=timezone.now() - CommunityService.ATTENDANCE_CLOSES,
+            )
+            .select_related("created_by")
+            .annotate(attended_by_me=Exists(
+                EventAttendance.objects.filter(event=OuterRef("pk"), user=user)
+            ))
         )
 
     @staticmethod
-    def get_nest_events(nest_id: str):
-        """Return upcoming events for a Nest."""
-        return NestEvent.objects.filter(
-            nest_id=nest_id,
-            event_date__gte=timezone.now(),
-        ).select_related("created_by")
-
-    @staticmethod
-    def mark_attendance(user, event_id: str):
+    def mark_attendance(user, event_id: str, nest_id: str = None):
         """
         Mark a user's attendance at a NestEvent.
 
@@ -464,12 +541,19 @@ class CommunityService:
         from .models import EventAttendance
 
         try:
-            event = NestEvent.objects.select_related("nest").get(pk=event_id)
+            lookup = {"pk": event_id, **({"nest_id": nest_id} if nest_id else {})}
+            event = NestEvent.objects.select_related("nest").get(**lookup)
         except NestEvent.DoesNotExist:
             raise NotFound("Event not found.")
 
         if not _can_participate_in_nest(user, event.nest_id):
             raise PermissionDenied("You must be an active member to mark attendance.")
+
+        now = timezone.now()
+        if now < event.event_date - CommunityService.ATTENDANCE_OPENS:
+            raise ValidationError("You can mark attendance once the event is about to start.")
+        if now > event.event_date + CommunityService.ATTENDANCE_CLOSES:
+            raise ValidationError("Attendance for this event is closed.")
 
         attendance, created = EventAttendance.objects.get_or_create(
             event=event, user=user,

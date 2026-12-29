@@ -8,6 +8,7 @@ is easy to find and doesn't bloat the core service.
 import logging
 import re
 
+from django.db import transaction
 from django.db.models import Count, F, Q
 from rest_framework.exceptions import NotFound, ValidationError
 
@@ -86,7 +87,7 @@ class NestAdminService:
             # Archived nests are soft-deleted → only visible via all_objects.
             # Re-derive from all_objects but keep the same annotation.
             qs = (
-                Nest.all_objects.filter(is_active=False)
+                Nest.all_objects.filter(Q(is_active=False) | Q(deleted_at__isnull=False))
                 .select_related("eagle")
                 .annotate(
                     annotated_member_count=Count(
@@ -156,6 +157,28 @@ class NestAdminService:
         )
         nest.soft_delete()  # SoftDeleteMixin — hides from default manager
         logger.info("Admin %s archived nest '%s'", admin.email, nest.name)
+        return nest
+
+    @staticmethod
+    @transaction.atomic
+    def restore_nest(admin, nest_id: str) -> Nest:
+        """Reopen an archived nest. Mentees who left when it closed must join again."""
+        nest = Nest.all_objects.select_related("eagle").filter(pk=nest_id).first()
+        if nest is None:
+            raise NotFound("Nest not found.")
+        if nest.is_active and not nest.is_deleted:
+            raise ValidationError({"nest": "This nest is not archived."})
+        kyc = getattr(nest.eagle, "mentor_kyc", None)
+        if not nest.eagle.is_active or nest.eagle.role != "eagle" or kyc is None or kyc.status != "approved":
+            raise ValidationError({"nest": "Its mentor is no longer an approved, active mentor."})
+
+        nest.is_active = True
+        nest.deleted_at = None
+        nest.save(update_fields=["is_active", "deleted_at", "updated_at"])
+        record_admin_activity(
+            nest, admin, NestActivity.ActionType.NEST_RESTORED, target=nest.name,
+        )
+        logger.info("Admin %s restored nest '%s'", admin.email, nest.name)
         return nest
 
     @staticmethod

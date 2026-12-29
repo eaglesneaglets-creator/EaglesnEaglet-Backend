@@ -40,6 +40,7 @@ post_reply = NestPostViewSet.as_view({"post": "add_reply"})
 
 resource_list = NestResourceViewSet.as_view({"get": "list", "post": "create"})
 event_list = NestEventViewSet.as_view({"get": "list", "post": "create"})
+event_detail = NestEventViewSet.as_view({"patch": "partial_update", "delete": "destroy"})
 event_attend = NestEventViewSet.as_view({"post": "mark_attendance"})
 
 nested_urlpatterns = [
@@ -54,6 +55,7 @@ nested_urlpatterns = [
     path("posts/<uuid:pk>/comments/<uuid:comment_pk>/replies/", post_reply, name="nest-post-reply"),
     path("resources/", resource_list, name="nest-resources"),
     path("events/", event_list, name="nest-events"),
+    path("events/<uuid:pk>/", event_detail, name="nest-event-detail"),
     path("events/<uuid:pk>/attend/", event_attend, name="nest-event-attend"),
     path("enroll/", NestEnrollmentView.as_view(), name="nest-enroll"),
 ]

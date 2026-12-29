@@ -39,6 +39,11 @@ urlpatterns = [
         name="admin-nest-archive",
     ),
     path(
+        "nests/<uuid:pk>/restore/",
+        AdminNestViewSet.as_view({"patch": "restore"}),
+        name="admin-nest-restore",
+    ),
+    path(
         "nests/<uuid:pk>/members/<uuid:membership_id>/",
         AdminNestViewSet.as_view({"delete": "remove_member"}),
         name="admin-nest-remove-member",

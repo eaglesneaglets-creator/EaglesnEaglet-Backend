@@ -6,6 +6,7 @@ Resource, and Event models.
 """
 
 from django.db.models import Prefetch
+from django.utils import timezone
 from rest_framework import serializers
 
 from apps.users.models import User
@@ -404,12 +405,13 @@ class NestEventSerializer(serializers.ModelSerializer):
     """Event serializer."""
 
     created_by = UserMinimalSerializer(read_only=True)
+    attended_by_me = serializers.BooleanField(read_only=True, default=False)
 
     class Meta:
         model = NestEvent
         fields = [
             "id", "title", "description", "event_date", "meeting_link",
-            "event_type", "created_by", "created_at",
+            "event_type", "created_by", "created_at", "attended_by_me",
         ]
         read_only_fields = ["id", "created_by", "created_at"]
 
@@ -424,6 +426,12 @@ class NestEventCreateSerializer(serializers.Serializer):
     event_type = serializers.ChoiceField(
         choices=NestEvent.EventType.choices, default="session"
     )
+
+    def validate_event_date(self, value):
+        unchanged = self.instance is not None and self.instance.event_date == value
+        if value <= timezone.now() and not unchanged:
+            raise serializers.ValidationError("Choose a date and time in the future.")
+        return value
 
 
 # ---------------------------------------------------------------------------

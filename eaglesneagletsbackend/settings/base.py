@@ -212,6 +212,7 @@ SPECTACULAR_SETTINGS = {
     'DESCRIPTION': 'Mentorship and capacity-building digital platform API',
     'VERSION': '1.0.0',
     'SERVE_INCLUDE_SCHEMA': False,
+    'SERVE_PERMISSIONS': ['core.permissions.IsAdmin'],  # opened up in settings/local.py
     'COMPONENT_SPLIT_REQUEST': True,
     'SCHEMA_PATH_PREFIX': r'/api/v[0-9]',
 }

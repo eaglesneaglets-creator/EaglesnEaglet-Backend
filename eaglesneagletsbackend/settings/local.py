@@ -5,6 +5,8 @@ Use this for local development only.
 Run with: python manage.py runserver --settings=eaglesneagletsbackend.settings.local
 """
 
+from copy import deepcopy
+
 from .base import *
 from decouple import config, Csv
 import cloudinary
@@ -14,6 +16,13 @@ SECRET_KEY = config('SECRET_KEY')  # No default — .env MUST define this
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
+
+# This file can be imported before production.py or test.py, and they share the
+# dicts in base.py. Work on copies so that development-only values stay here.
+LOGGING = deepcopy(LOGGING)
+REST_FRAMEWORK = deepcopy(REST_FRAMEWORK)
+SIMPLE_JWT = deepcopy(SIMPLE_JWT)
+SPECTACULAR_SETTINGS = {**SPECTACULAR_SETTINGS, 'SERVE_PERMISSIONS': ['rest_framework.permissions.AllowAny']}
 
 ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='localhost,127.0.0.1,0.0.0.0,backend', cast=Csv())
 

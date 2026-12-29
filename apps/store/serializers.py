@@ -13,6 +13,7 @@ class CategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = Category
         fields = ["id", "name", "slug", "description", "is_active"]
+        read_only_fields = ["id", "slug"]
 
 
 class ProductImageSerializer(serializers.ModelSerializer):
@@ -269,7 +270,7 @@ ORDER_TRANSITIONS: dict = {
     "pending":          ["payment_pending", "cancelled"],
     "payment_pending":  ["paid", "cancelled"],
     "paid":             ["processing", "refunded"],
-    "processing":       ["shipped", "cancelled"],
+    "processing":       ["shipped", "refunded", "cancelled"],
     "shipped":          ["delivered"],
     "delivered":        ["refunded"],
     "cancelled":        [],

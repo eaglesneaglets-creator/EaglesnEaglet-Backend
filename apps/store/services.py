@@ -11,7 +11,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 from django.utils.text import slugify
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
@@ -20,6 +20,7 @@ from .models import (
     Cart, CartItem, Category, Order, OrderItem, OrderStatusHistory,
     PaymentAttempt, Product, ProductImage,
 )
+from .payments import PaystackService
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,21 @@ class StoreService:
             name=name,
             slug=slug,
             description=data.get("description", ""),
+            is_active=data.get("is_active", True),
         )
+
+    @staticmethod
+    def update_category(user, category_id: str, data: dict) -> Category:
+        """Rename, describe, hide or show a category. The slug stays, so links keep working."""
+        if not StoreService._is_admin(user):
+            raise PermissionDenied("Only admins can change categories.")
+        category = Category.objects.filter(pk=category_id).first()
+        if category is None:
+            raise NotFound("Category not found.")
+        for field, value in data.items():
+            setattr(category, field, value)
+        category.save()
+        return category
 
     # ------------------------------------------------------------------
     # Products
@@ -80,9 +95,13 @@ class StoreService:
             raise NotFound(f"Product '{slug}' not found.")
 
     @staticmethod
-    def get_product_by_id(product_id: str) -> Product:
+    def get_product_by_id(product_id: str, user=None) -> Product:
+        """Drafts and archived products are visible to admins only."""
+        qs = Product.objects.select_related("category").prefetch_related("images")
+        if not StoreService._is_admin(user):
+            qs = qs.filter(status=Product.Status.PUBLISHED)
         try:
-            return Product.objects.select_related("category").prefetch_related("images").get(pk=product_id)
+            return qs.get(pk=product_id)
         except Product.DoesNotExist:
             raise NotFound("Product not found.")
 
@@ -512,6 +531,64 @@ class StoreService:
         order.save(update_fields=["status", "paystack_transaction_id", "updated_at"])
         logger.info("Order %s marked PAID. Paystack transaction: %s", order.id, transaction_id)
         return order
+
+    @staticmethod
+    @transaction.atomic
+    def change_status(admin, order_id: str, new_status: str, note: str = "") -> Order:
+        """Move an order on, sending the money back if a paid order is ended.
+
+        The caller has checked that the transition is allowed. The refund is the
+        last step that can fail: if Paystack refuses, nothing is saved.
+        """
+        order = Order.objects.select_for_update().get(pk=order_id)
+        old_status = order.status
+        ends_order = new_status in (Order.Status.CANCELLED, Order.Status.REFUNDED)
+
+        if ends_order and old_status in (
+            Order.Status.PENDING, Order.Status.PAYMENT_PENDING,
+            Order.Status.PAID, Order.Status.PROCESSING,
+        ):
+            StoreService._restock(order)  # nothing has shipped yet
+        if ends_order and order.paystack_transaction_id:
+            new_status = Order.Status.REFUNDED
+
+        order.status = new_status
+        order.save(update_fields=["status", "updated_at"])
+
+        if new_status == Order.Status.REFUNDED:
+            if order.paystack_transaction_id:
+                PaystackService.refund(order)
+                outcome = f"Refund of GHS {order.total_amount} requested from Paystack."
+            else:
+                outcome = "No Paystack payment on this order: return the money by hand."
+            note = f"{note} {outcome}".strip()
+
+        OrderStatusHistory.objects.create(
+            order=order, from_status=old_status, to_status=new_status,
+            changed_by=admin, note=note,
+        )
+        return order
+
+    @staticmethod
+    def record_failed_refund(reference: str = "", transaction_id: str = "") -> None:
+        """Paystack could not return the money: tell the admins on the order."""
+        order = None
+        if transaction_id:
+            order = Order.objects.filter(paystack_transaction_id=str(transaction_id)).first()
+        if order is None and reference:
+            order = Order.objects.filter(
+                Q(paystack_reference=reference) | Q(payment_attempts__reference=reference)
+            ).first()
+        if order is None:
+            logger.error("Failed refund for an unknown payment: reference=%s id=%s", reference, transaction_id)
+            return
+        note = "REFUND FAILED: Paystack could not return the money. Check the Paystack dashboard."
+        if order.status_history.filter(note=note).exists():
+            return  # webhook retry
+        logger.error("Order %s: %s", order.id, note)
+        OrderStatusHistory.objects.create(
+            order=order, from_status=order.status, to_status=order.status, note=note,
+        )
 
     @staticmethod
     @transaction.atomic

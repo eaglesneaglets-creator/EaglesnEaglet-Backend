@@ -5,7 +5,8 @@ Business logic for campaign management and Hubtel mobile money donation flow.
 """
 
 import logging
-import random
+import hmac
+import secrets
 import uuid
 from datetime import timedelta
 
@@ -501,6 +502,8 @@ class OtpService:
     TOKEN_TTL = 600     # seconds
     RATE_TTL = 60       # seconds
     MAX_SENDS = 3       # per RATE_TTL window
+    MAX_SENDS_PER_HOUR = 10
+    MAX_WRONG_CODES = 5  # per code, then a new code is needed
 
     @classmethod
     def _otp_key(cls, phone: str) -> str:
@@ -513,6 +516,24 @@ class OtpService:
     @classmethod
     def _rate_key(cls, phone: str) -> str:
         return f"otp_rate:{phone}"
+
+    @classmethod
+    def _hourly_key(cls, phone: str) -> str:
+        return f"otp_hourly:{phone}"
+
+    @classmethod
+    def _wrong_key(cls, phone: str) -> str:
+        return f"otp_wrong:{phone}"
+
+    @staticmethod
+    def _count(key: str, timeout: int) -> int:
+        """Add one to a counter that starts, and expires, with its first use."""
+        cache.add(key, 0, timeout=timeout)
+        try:
+            return cache.incr(key)
+        except ValueError:  # expired between the two calls
+            cache.set(key, 1, timeout=timeout)
+            return 1
 
     @classmethod
     def send_otp(cls, phone: str) -> None:
@@ -528,9 +549,15 @@ class OtpService:
                 {"phone": "Too many verification attempts. Please wait a minute and try again."}
             )
 
+        if cls._count(cls._hourly_key(phone), 3600) > cls.MAX_SENDS_PER_HOUR:
+            raise ValidationError(
+                {"phone": "Too many codes requested for this number. Please try again in an hour."}
+            )
+
         # Generate and store OTP
-        otp_code = f"{random.randint(0, 999999):06d}"
+        otp_code = f"{secrets.randbelow(1_000_000):06d}"
         cache.set(cls._otp_key(phone), otp_code, timeout=cls.OTP_TTL)
+        cache.delete(cls._wrong_key(phone))
 
         # Increment rate counter (set with TTL only on first send)
         if send_count == 0:
@@ -558,7 +585,14 @@ class OtpService:
             raise ValidationError(
                 {"code": "Verification code has expired. Please request a new one."}
             )
-        if stored != code.strip():
+        # Counted before comparing, so parallel guesses can't slip past the limit.
+        attempts = cls._count(cls._wrong_key(phone), cls.OTP_TTL)
+        if attempts > cls.MAX_WRONG_CODES:
+            cache.delete(cls._otp_key(phone))
+            raise ValidationError(
+                {"code": "Too many wrong codes. Please request a new one."}
+            )
+        if not hmac.compare_digest(stored.encode(), code.strip().encode()):
             raise ValidationError({"code": "Invalid verification code."})
 
         # Code is correct — delete it (single-use) and issue a verified token

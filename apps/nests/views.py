@@ -344,7 +344,9 @@ class NestPostViewSet(ViewSet):
 
     def list(self, request, nest_pk=None):
         """List posts in a Nest."""
-        posts = CommunityService.get_nest_posts(nest_pk, user=request.user)
+        posts = CommunityService.get_nest_posts(
+            nest_pk, user=request.user, search=request.query_params.get("search", "").strip(),
+        )
         paginator = StandardResultsSetPagination()
         page = paginator.paginate_queryset(posts, request)
         serializer = NestPostSerializer(page, many=True, context={"request": request})
@@ -442,7 +444,7 @@ class NestEventViewSet(ViewSet):
 
     def list(self, request, nest_pk=None):
         """List upcoming events in a Nest."""
-        events = CommunityService.get_nest_events(nest_pk)
+        events = CommunityService.get_nest_events(nest_pk, request.user)
         serializer = NestEventSerializer(events, many=True)
         return Response({"success": True, "data": serializer.data})
 
@@ -459,10 +461,24 @@ class NestEventViewSet(ViewSet):
             status=status.HTTP_201_CREATED,
         )
 
+    def partial_update(self, request, nest_pk=None, pk=None):
+        """Change an event (Nest owner only)."""
+        event = CommunityService.get_owned_event(request.user, nest_pk, pk)
+        serializer = NestEventCreateSerializer(event, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        event = CommunityService.update_event(event, serializer.validated_data)
+        return Response({"success": True, "data": NestEventSerializer(event).data})
+
+    def destroy(self, request, nest_pk=None, pk=None):
+        """Cancel an event (Nest owner only)."""
+        event = CommunityService.get_owned_event(request.user, nest_pk, pk)
+        CommunityService.cancel_event(event)
+        return Response({"success": True, "data": {"message": "Event cancelled."}})
+
     @action(detail=True, methods=["post"], url_path="attend")
     def mark_attendance(self, request, nest_pk=None, pk=None):
         """Mark attendance at a Nest event. Eaglets earn points."""
-        attendance = CommunityService.mark_attendance(request.user, pk)
+        attendance = CommunityService.mark_attendance(request.user, pk, nest_pk)
         return Response({
             "success": True,
             "data": {
