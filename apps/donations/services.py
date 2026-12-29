@@ -27,24 +27,12 @@ class DonationService:
     # How long a mobile money prompt can still be approved (generous).
     PROMPT_LIFETIME = timedelta(minutes=30)
 
-    # ------------------------------------------------------------------
-    # Campaigns
-    # ------------------------------------------------------------------
-
     @staticmethod
     def list_active_campaigns():
-        """List active campaigns with annotated count + prefetched recent donors
-        so the serializer's `donation_count` + `recent_donors` method fields
-        don't fire N+1 queries (audit perf hotspot fix).
-        """
-        from django.db.models import Count, Q, Prefetch
+        """List active campaigns, each with its number of successful donations."""
+        from django.db.models import Count, Q
         from .models import Donation
 
-        recent_donors_qs = (
-            Donation.objects
-            .filter(status=Donation.Status.SUCCESS)
-            .order_by("-created_at")
-        )
         return (
             Campaign.objects
             .filter(is_active=True)
@@ -53,13 +41,6 @@ class DonationService:
                 donation_count=Count(
                     "donations",
                     filter=Q(donations__status=Donation.Status.SUCCESS),
-                ),
-            )
-            .prefetch_related(
-                Prefetch(
-                    "donations",
-                    queryset=recent_donors_qs,
-                    to_attr="_prefetched_success_donations",
                 ),
             )
         )
@@ -83,10 +64,6 @@ class DonationService:
             start_date=data.get("start_date"),
             end_date=data.get("end_date"),
         )
-
-    # ------------------------------------------------------------------
-    # Donations — initiate
-    # ------------------------------------------------------------------
 
     @staticmethod
     def find_by_idempotency_key(key, phone_number: str) -> Donation | None:
@@ -208,10 +185,6 @@ class DonationService:
         )
         return DonationService.donation_response(donation)
 
-    # ------------------------------------------------------------------
-    # Donations — webhook callback
-    # ------------------------------------------------------------------
-
     @staticmethod
     def process_callback(callback_data: dict, verify_with_provider: bool = True) -> Donation:
         """
@@ -307,7 +280,6 @@ class DonationService:
         """
         donation.status = Donation.Status.SUCCESS
         donation.save(update_fields=["status"])
-        # Atomically increment campaign total
         Campaign.objects.filter(id=donation.campaign_id).update(
             current_amount=models.F("current_amount") + donation.amount
         )
@@ -326,10 +298,6 @@ class DonationService:
 
         transaction.on_commit(_send_confirmation)
 
-    # ------------------------------------------------------------------
-    # Donations — manual status check (fallback when callback fails)
-    # ------------------------------------------------------------------
-
     @staticmethod
     @transaction.atomic
     def check_and_update_status(donation_id: str, provider_reported_failure: bool = False) -> dict:
@@ -344,21 +312,18 @@ class DonationService:
         except Donation.DoesNotExist:
             raise NotFound("Donation not found.")
 
-        # If already in terminal state, return current status
         if donation.status in (Donation.Status.SUCCESS, Donation.Status.FAILED):
             return {
                 "status": donation.status,
                 "donation_id": str(donation.id),
             }
 
-        # Query Hubtel for current status
         hubtel_response = HubtelClient.check_transaction_status(donation.hubtel_reference)
         data = hubtel_response.get("data", {})
 
         hubtel_status = data.get("status", "").lower()
         logger.info("Hubtel status check for %s: %s", donation.hubtel_reference, hubtel_status)
 
-        # Update status in database
         donation = Donation.objects.select_for_update().get(id=donation_id)
 
         # Another callback/status check may have completed while the provider
@@ -410,10 +375,6 @@ class DonationService:
                 settled += 1
         return settled
 
-    # ------------------------------------------------------------------
-    # Analytics
-    # ------------------------------------------------------------------
-
     @staticmethod
     def _donation_trend(successful, now) -> dict:
         """Totals for the last 6 months and the last 5 years, empty periods included."""
@@ -448,7 +409,6 @@ class DonationService:
         successful = Donation.objects.filter(status=Donation.Status.SUCCESS)
         all_donations = Donation.objects.all()
 
-        # Current calendar month
         now = timezone.now()
         month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
@@ -554,7 +514,6 @@ class OtpService:
                 {"phone": "Too many codes requested for this number. Please try again in an hour."}
             )
 
-        # Generate and store OTP
         otp_code = f"{secrets.randbelow(1_000_000):06d}"
         cache.set(cls._otp_key(phone), otp_code, timeout=cls.OTP_TTL)
         cache.delete(cls._wrong_key(phone))
@@ -565,7 +524,6 @@ class OtpService:
         else:
             cache.set(rate_key, send_count + 1, timeout=cls.RATE_TTL)
 
-        # Send SMS — raises ValidationError on failure
         message = (
             f"Your Eagles & Eaglets verification code is: {otp_code}. "
             f"Valid for 5 minutes. Do not share this code."

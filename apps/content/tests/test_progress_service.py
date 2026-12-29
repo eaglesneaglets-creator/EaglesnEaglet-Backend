@@ -47,7 +47,6 @@ class TestCheckResourceGate:
     ):
         module = content_module_factory(nest=nest, created_by=eagle_user)
         item = content_item_factory(module=module, is_required=True, content_type="document")
-        # Create progress at 30% — below gate
         ContentProgress.objects.create(
             user=eaglet_user, content_item=item, progress_percentage=30.0, status="in_progress"
         )

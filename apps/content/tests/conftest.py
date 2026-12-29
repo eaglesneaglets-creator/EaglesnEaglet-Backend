@@ -22,7 +22,7 @@ def eagle_user(db):
     User = get_user_model()
     return User.objects.create_user(
         email="eagle@test.com",
-        password="TestPassword123!",  # Placeholder - not a real credential
+        password="TestPassword123!",
         role="eagle",
         first_name="Eagle",
         last_name="User",
@@ -40,7 +40,7 @@ def eaglet_user(db):
     User = get_user_model()
     return User.objects.create_user(
         email="eaglet@test.com",
-        password="TestPassword123!",  # Placeholder - not a real credential
+        password="TestPassword123!",
         role="eaglet",
         first_name="Eaglet",
         last_name="User",
@@ -71,6 +71,8 @@ def content_module_factory(db):
             nest=nest,
             created_by=created_by,
             points_value=kwargs.get("points_value", 100),
+            is_published=kwargs.get("is_published", True),
+            visibility=kwargs.get("visibility", "nest_only"),
         )
     return _factory
 

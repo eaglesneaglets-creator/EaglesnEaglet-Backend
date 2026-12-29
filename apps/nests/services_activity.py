@@ -1,5 +1,5 @@
 """
-Admin nest oversight service + activity helpers (Phase 27-01).
+Admin nest oversight service + activity helpers.
 
 Kept apart from services.py (mentor/eaglet domain logic) so the admin surface
 is easy to find and doesn't bloat the core service.
@@ -11,6 +11,8 @@ import re
 from django.db import transaction
 from django.db.models import Count, F, Q
 from rest_framework.exceptions import NotFound, ValidationError
+
+from apps.users.constants import with_photo
 
 from .models import Nest, NestMembership
 from .models_activity import NestActivity
@@ -51,7 +53,7 @@ class NestAdminService:
         stored status column — we filter in Python-friendly terms below.
         """
         qs = (
-            Nest.objects.all()  # SoftDeleteMixin default manager excludes soft-deleted
+            Nest.objects.all()
             if not include_archived
             else Nest.all_objects.all()
         )
@@ -59,7 +61,7 @@ class NestAdminService:
         # model @property). Excludes the eagle's own owner-membership to match
         # the "8/10 eaglets" count the mentor sees on their own nest surface
         # (same predicate as views._annotate_nest_counts).
-        qs = qs.select_related("eagle").annotate(
+        qs = qs.select_related(*with_photo("eagle")).annotate(
             annotated_member_count=Count(
                 "memberships",
                 filter=Q(memberships__status="active") & ~Q(memberships__user=F("eagle")),
@@ -77,8 +79,6 @@ class NestAdminService:
                 | Q(eagle__last_name__icontains=search)
             )
 
-        # Derived-status filter: map the UI status to queryset predicates while
-        # preserving the member_count annotation.
         if status == "forming":
             qs = qs.filter(is_active=True, annotated_member_count=0)
         elif status == "active":
@@ -88,7 +88,7 @@ class NestAdminService:
             # Re-derive from all_objects but keep the same annotation.
             qs = (
                 Nest.all_objects.filter(Q(is_active=False) | Q(deleted_at__isnull=False))
-                .select_related("eagle")
+                .select_related(*with_photo("eagle"))
                 .annotate(
                     annotated_member_count=Count(
                         "memberships",
@@ -155,7 +155,7 @@ class NestAdminService:
         record_admin_activity(
             nest, admin, NestActivity.ActionType.NEST_ARCHIVED, target=nest.name,
         )
-        nest.soft_delete()  # SoftDeleteMixin — hides from default manager
+        nest.soft_delete()
         logger.info("Admin %s archived nest '%s'", admin.email, nest.name)
         return nest
 
@@ -250,7 +250,6 @@ class NestAdminService:
                     "shared_by": _display_name(p.author),
                     "created_at": p.created_at,
                 })
-            # Inline links in the post body (excluding the attachment URL itself).
             for match in _URL_RE.findall(p.content or ""):
                 if match == p.attachment_url:
                     continue

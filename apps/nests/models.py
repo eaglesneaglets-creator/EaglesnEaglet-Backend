@@ -14,10 +14,6 @@ from django.utils.text import slugify
 from core.mixins import TimestampMixin, SoftDeleteMixin
 
 
-# ---------------------------------------------------------------------------
-# Nest — the mentor-led community
-# ---------------------------------------------------------------------------
-
 class Nest(SoftDeleteMixin, TimestampMixin, models.Model):
     """
     A mentor-led community where Eagles guide Eaglets through
@@ -106,10 +102,6 @@ class Nest(SoftDeleteMixin, TimestampMixin, models.Model):
         return self.member_count >= self.max_members
 
 
-# ---------------------------------------------------------------------------
-# Membership — eaglet ↔ nest relationship
-# ---------------------------------------------------------------------------
-
 class NestMembership(TimestampMixin, models.Model):
     """Tracks an Eaglet's membership in a Nest."""
 
@@ -161,10 +153,6 @@ class NestMembership(TimestampMixin, models.Model):
         return f"{self.user} → {self.nest.name} ({self.status})"
 
 
-# ---------------------------------------------------------------------------
-# Mentorship Request — eaglet asks to join a nest
-# ---------------------------------------------------------------------------
-
 class MentorshipRequest(TimestampMixin, models.Model):
     """An Eaglet's request to join a Nest, pending Eagle approval."""
 
@@ -211,10 +199,6 @@ class MentorshipRequest(TimestampMixin, models.Model):
     def __str__(self) -> str:
         return f"{self.eaglet} → {self.nest.name} [{self.status}]"
 
-
-# ---------------------------------------------------------------------------
-# Nest Community — posts, resources, events
-# ---------------------------------------------------------------------------
 
 class NestPost(TimestampMixin, models.Model):
     """A post within a Nest community feed."""
@@ -379,10 +363,6 @@ class NestEvent(TimestampMixin, models.Model):
     def __str__(self) -> str:
         return f"{self.title} — {self.event_date:%b %d, %Y}"
 
-
-# ---------------------------------------------------------------------------
-# Event Attendance — tracks who attended a Nest event
-# ---------------------------------------------------------------------------
 
 class EventAttendance(TimestampMixin, models.Model):
     """Records an eaglet's attendance at a NestEvent."""

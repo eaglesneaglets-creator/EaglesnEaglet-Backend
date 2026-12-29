@@ -7,6 +7,7 @@ Input validation and output formatting for the donations API.
 import re
 from decimal import Decimal
 
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from .models import Campaign, Donation
@@ -17,7 +18,7 @@ class CampaignListSerializer(serializers.ModelSerializer):
 
     progress_percent = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
-    donation_count = serializers.SerializerMethodField()
+    donation_count = serializers.IntegerField(read_only=True)  # from list_active_campaigns
 
     class Meta:
         model = Campaign
@@ -44,9 +45,6 @@ class CampaignListSerializer(serializers.ModelSerializer):
 
     def get_created_by_name(self, obj: Campaign) -> str:
         return obj.created_by.full_name or obj.created_by.email
-
-    def get_donation_count(self, obj: Campaign) -> int:
-        return obj.donations.filter(status=Donation.Status.SUCCESS).count()
 
 
 class RecentDonorSerializer(serializers.ModelSerializer):
@@ -100,25 +98,14 @@ class CampaignDetailSerializer(serializers.ModelSerializer):
     def get_created_by_name(self, obj: Campaign) -> str:
         return obj.created_by.full_name or obj.created_by.email
 
+    @extend_schema_field(RecentDonorSerializer(many=True))
     def get_recent_donors(self, obj: Campaign):
-        # Use the prefetched bucket from DonationService.list_active_campaigns
-        # when available — avoids N+1 on list endpoints. Falls back to a live
-        # query for detail views and ad-hoc callers.
-        cached = getattr(obj, "_prefetched_success_donations", None)
-        if cached is not None:
-            recent = list(cached)[:5]
-        else:
-            recent = obj.donations.filter(
-                status=Donation.Status.SUCCESS
-            ).order_by("-created_at")[:5]
+        recent = obj.donations.filter(
+            status=Donation.Status.SUCCESS
+        ).order_by("-created_at")[:5]
         return RecentDonorSerializer(recent, many=True).data
 
     def get_donation_count(self, obj: Campaign) -> int:
-        # Prefer annotated value (set by DonationService.list_active_campaigns)
-        # to avoid an extra COUNT per row on list endpoints.
-        annotated = getattr(obj, "donation_count", None)
-        if annotated is not None:
-            return annotated
         return obj.donations.filter(status=Donation.Status.SUCCESS).count()
 
 

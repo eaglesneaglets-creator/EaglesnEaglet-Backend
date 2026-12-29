@@ -134,7 +134,6 @@ class TestAwardEndpoint:
             "description": "Trying to award outside nest",
             "nest_id": str(nest.id),
         })
-        # 400: eaglet not in the specified nest (ValidationError from service)
         assert resp.status_code == 400
 
     def test_eaglet_cannot_call_award_endpoint(self, api_client, eaglet, eagle, nest, membership):

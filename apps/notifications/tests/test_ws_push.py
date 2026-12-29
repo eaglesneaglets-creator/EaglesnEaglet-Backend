@@ -53,5 +53,4 @@ class TestPushToWebSocket:
                 title="Test",
                 message="Hello",
             )
-        # on_commit should have been called once with a lambda
         mock_tx.on_commit.assert_called_once()

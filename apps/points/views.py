@@ -87,8 +87,6 @@ class PointsViewSet(ViewSet):
                     status=status.HTTP_404_NOT_FOUND,
                 )
 
-            # SECURITY: Eagles can only award points within their own nest.
-            # Admins may award across any nest.
             if request.user.role != 'admin' and nest.eagle_id != request.user.id:
                 return Response(
                     {"success": False, "error": {"message": "You can only award points in your own Nest."}},
@@ -114,7 +112,7 @@ class PointsViewSet(ViewSet):
         permission_classes=[IsAuthenticated, IsEagleOrAdmin],
     )
     def award_budget(self, request):
-        """Remaining manual-award allowance for the caller (Phase 31-01).
+        """Remaining manual-award allowance for the caller.
 
         Lets the Award modal show the budget BEFORE submitting, rather than
         surprising the mentor with a rejection.
@@ -140,7 +138,7 @@ class LeaderboardViewSet(ViewSet):
         period = request.query_params.get("period", "all")
         nest_id = request.query_params.get("nest")
 
-        # C10: parameterised cache key — all three params affect the result
+        # Parameterised cache key — all three params affect the result
         cache_key = f"leaderboard:{scope}:{nest_id or 'global'}:{period}"
         cached = cache.get(cache_key)
         if cached is not None:
@@ -148,7 +146,6 @@ class LeaderboardViewSet(ViewSet):
 
         entries = PointService.get_leaderboard(scope, nest_id, period)
 
-        # Add rank numbers
         ranked = []
         for idx, entry in enumerate(entries, 1):
             entry["rank"] = idx
@@ -223,7 +220,7 @@ class PointConfigViewSet(ViewSet):
 
 
 class PointsPolicyViewSet(ViewSet):
-    """Manual-award governance policy — Admin Settings surface (Phase 31-01).
+    """Manual-award governance policy — Admin Settings surface.
 
     Superadmin-only, mirroring PointConfigViewSet: scoped (dual-role) admins must
     not be able to raise the ceiling that governs them.

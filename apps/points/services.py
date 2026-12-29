@@ -6,6 +6,7 @@ leaderboard calculations, badge checking, and streak tracking.
 """
 
 import logging
+from bisect import bisect_right
 from datetime import timedelta
 
 from django.core.cache import cache
@@ -22,10 +23,6 @@ logger = logging.getLogger(__name__)
 
 class PointService:
     """Handles all point-related business logic."""
-
-    # ------------------------------------------------------------------
-    # Auto Award
-    # ------------------------------------------------------------------
 
     @staticmethod
     @transaction.atomic
@@ -57,17 +54,14 @@ class PointService:
                 activity_type=activity_type, is_active=True
             )
         except PointConfiguration.DoesNotExist:
-            # Fallback: create a default configuration if missing
-            # This prevents 500 errors when new features are deployed without seeding
             logger.warning("No active config for activity: %s. Creating default.", activity_type)
             config = PointConfiguration.objects.create(
                 activity_type=activity_type,
-                points_value=10,  # Default fallback points
+                points_value=10,
                 is_active=True,
                 description=f"Automated config for {activity_type.replace('_', ' ')}"
             )
 
-        # Prevent duplicate awarding for the same source
         if source_id and PointTransaction.objects.filter(
             user=user, activity_type=activity_type, source_id=source_id
         ).exists():
@@ -102,10 +96,6 @@ class PointService:
 
         return txn
 
-    # ------------------------------------------------------------------
-    # Manual Award
-    # ------------------------------------------------------------------
-
     @staticmethod
     @transaction.atomic
     def award_manual_points(
@@ -125,7 +115,6 @@ class PointService:
         if not description.strip():
             raise ValidationError({"description": "Description is required for manual awards."})
 
-        # --- Authorization: verify Eagle→Eaglet relationship via Nest ---
         if not (eagle.is_staff or eagle.is_superuser):
             from apps.nests.models import Nest, NestMembership
 
@@ -134,12 +123,10 @@ class PointService:
             )
 
             if nest is not None:
-                # When a specific nest is provided, it must be owned by this Eagle
                 if nest.id not in eagle_nest_ids:
                     raise PermissionDenied(
                         "You can only award points in Nests you own."
                     )
-                # And the Eaglet must be an active member of that Nest
                 if not NestMembership.objects.filter(
                     nest=nest, user=eaglet, status="active"
                 ).exists():
@@ -147,7 +134,6 @@ class PointService:
                         {"eaglet_id": "This Eaglet is not an active member of the specified Nest."}
                     )
             else:
-                # No nest specified — Eaglet must be in at least one of Eagle's Nests
                 if not NestMembership.objects.filter(
                     nest_id__in=eagle_nest_ids, user=eaglet, status="active"
                 ).exists():
@@ -155,13 +141,10 @@ class PointService:
                         "You can only award points to Eaglets in your Nests."
                     )
 
-        # --- Governance: superadmin-set ceiling + daily budget (Phase 31-01) ---
-        # Enforced HERE rather than in the serializer: this service is the single
-        # chokepoint every caller passes through, so the limit cannot be bypassed
-        # by a management command, signal, or future internal caller.
-        # Admins are exempt — they set the policy. Reuses the SAME predicate as the
-        # nest bypass above (is_staff or is_superuser) so stacked admins behave
-        # consistently across both checks.
+        # Enforced here rather than in the serializer: every caller passes through
+        # this service, so a management command or signal cannot bypass the limit.
+        # Admins are exempt because they set the policy; the predicate matches the
+        # nest bypass above.
         is_admin_actor = eagle.is_staff or eagle.is_superuser
         policy = PointsPolicy.load()
 
@@ -248,10 +231,6 @@ class PointService:
             "is_enforced": True,
         }
 
-    # ------------------------------------------------------------------
-    # Queries
-    # ------------------------------------------------------------------
-
     @staticmethod
     def get_user_total_points(user) -> int:
         """Total lifetime points for a user."""
@@ -272,14 +251,29 @@ class PointService:
         )
         if user_total == 0:
             return 0
-        above = (
-            PointTransaction.objects.filter(user__role="eaglet")
-            .values("user")
-            .annotate(total=Sum("points"))
-            .filter(total__gt=user_total)
-            .count()
-        )
-        return above + 1
+        totals = PointService._eaglet_totals()
+        return len(totals) - bisect_right(totals, user_total) + 1
+
+    TOTALS_CACHE_KEY = "points_eaglet_totals"
+    TOTALS_CACHE_TTL = 60  # seconds
+
+    @staticmethod
+    def _eaglet_totals() -> list:
+        """Every eaglet's total, lowest first.
+
+        Adding these up reads the whole ledger, so everyone shares one result.
+        A rank can therefore lag behind other people's new points by a minute;
+        the user's own total is always current.
+        """
+        totals = cache.get(PointService.TOTALS_CACHE_KEY)
+        if totals is None:
+            totals = sorted(
+                PointTransaction.objects.filter(user__role="eaglet")
+                .order_by().values("user").annotate(total=Sum("points"))
+                .values_list("total", flat=True)
+            )
+            cache.set(PointService.TOTALS_CACHE_KEY, totals, PointService.TOTALS_CACHE_TTL)
+        return totals
 
     @staticmethod
     def get_user_points_breakdown(user) -> dict:
@@ -316,29 +310,36 @@ class PointService:
         elif period == "week":
             qs = qs.filter(created_at__gte=timezone.now() - timedelta(days=7))
 
-        return (
-            # Phase 32-01: avatar source columns are selected here so the leaderboard
-            # can render real photos. This is a .values() aggregate (dicts, not model
-            # instances), so User.avatar_url can't be called — the serializer resolves
-            # the same precedence from these columns instead.
-            qs.values(
-                "user__id", "user__first_name", "user__last_name", "user__role",
-                "user__avatar", "user__profile_picture_url",
-            )
+        # Add up by user id alone and fetch names for the 50 winners afterwards.
+        # Grouping by the names and photo links as well made the database carry
+        # them through the whole ledger.
+        top = list(
+            qs.order_by().values("user_id")
             .annotate(total_points=Sum("points"))
             .filter(total_points__gt=0)
-            .order_by("-total_points")[:50]
+            .order_by("-total_points", "user_id")[:50]
         )
-
-    # ------------------------------------------------------------------
-    # Badges
-    # ------------------------------------------------------------------
+        # The photo columns are included so the leaderboard can render real photos.
+        # These are dicts, not model instances, so the serializer resolves
+        # User.avatar_url's precedence from the columns instead.
+        columns = ("id", "first_name", "last_name", "role", "avatar", "profile_picture_url")
+        people = {
+            person["id"]: person
+            for person in User.objects.filter(id__in=[row["user_id"] for row in top]).values(*columns)
+        }
+        return [
+            {
+                **{f"user__{column}": people[row["user_id"]][column] for column in columns},
+                "total_points": row["total_points"],
+            }
+            for row in top if row["user_id"] in people
+        ]
 
     @staticmethod
     def _build_badge_stats(user) -> dict:
         """
         Build a dict mapping each CriteriaType to the user's current stat value.
-        Shared by check_and_award_badges() and get_badge_progress().
+        Shared by check_and_award_badges() and BadgeSerializer (progress bars).
         """
         from apps.content.models import ContentProgress, AssignmentSubmission
 
@@ -461,12 +462,8 @@ class PointService:
 
     @staticmethod
     def get_badge_progress(user, badge) -> int:
-        """
-        Return the user's current stat value for a given badge's criteria type.
-        Used to render progress bars on locked badges in the frontend.
-        """
-        stats = PointService._build_badge_stats(user)
-        return stats.get(badge.criteria_type, 0)
+        """The user's current value for one badge (for a list, build the stats once)."""
+        return PointService._build_badge_stats(user).get(badge.criteria_type, 0)
 
     @staticmethod
     def get_user_streak(user) -> int:
@@ -535,7 +532,7 @@ class PointService:
         if cached is not None:
             return cached
 
-        # 1. Breakdown — single GROUP BY; total derives from it for free.
+        # Single GROUP BY; the total derives from it for free.
         breakdown_qs = (
             PointTransaction.objects.filter(user=user)
             .values("activity_type")
@@ -544,13 +541,12 @@ class PointService:
         breakdown = {item["activity_type"]: item["total"] for item in breakdown_qs}
         total = sum(breakdown.values())
 
-        # 2. Badge count
         badge_count = UserBadge.objects.filter(user=user).count()
 
-        # 3. Rank — reuse the total instead of re-aggregating it.
+        # Reuse the total instead of re-aggregating it.
         rank = PointService.get_user_rank(user, total=total)
 
-        # 4. Streak — bounded, DB-side distinct dates.
+        # Bounded, DB-side distinct dates.
         streak = PointService.get_user_streak(user)
 
         summary = {

@@ -1,4 +1,3 @@
-# Custom middleware exports
 from .security import SecurityHeadersMiddleware, RateLimitByIPMiddleware
 from .logging import RequestLoggingMiddleware
 

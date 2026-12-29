@@ -58,11 +58,6 @@ def _client(user):
     return c
 
 
-# ---------------------------------------------------------------------------
-# HasActiveProgram permission
-# ---------------------------------------------------------------------------
-
-
 class TestHasActiveProgramPermission:
     def test_eaglet_without_enrollment_raises(self, db, eaglet):
         from rest_framework.test import APIRequestFactory
@@ -93,11 +88,6 @@ class TestHasActiveProgramPermission:
         req = APIRequestFactory().get("/")
         req.user = staff
         assert HasActiveProgram().has_permission(req, None) is True
-
-
-# ---------------------------------------------------------------------------
-# Endpoint integration — assignments
-# ---------------------------------------------------------------------------
 
 
 class TestAssignmentEndpointGating:
@@ -131,11 +121,6 @@ class TestAssignmentEndpointGating:
         EnrollmentService.complete(enrollment_id=e.id, actor=eagle, force=True)
         resp = _client(eaglet).get("/api/v1/content/assignments/?my_assignments=true")
         assert resp.status_code == status.HTTP_403_FORBIDDEN
-
-
-# ---------------------------------------------------------------------------
-# EnrollmentService.complete() with evaluator
-# ---------------------------------------------------------------------------
 
 
 class TestCompleteWithEvaluator:
@@ -192,14 +177,8 @@ class TestCompleteWithEvaluator:
         assert result.status == ProgramEnrollment.Status.COMPLETED
 
 
-# ---------------------------------------------------------------------------
-# Resource gating
-# ---------------------------------------------------------------------------
-
-
 class TestResourceEndpointGating:
     def test_eaglet_without_active_blocked_on_resources(self, db, eaglet, nest):
-        # Need membership to satisfy IsNestMember, but no enrollment
         NestMembership.objects.create(nest=nest, user=eaglet)
         resp = _client(eaglet).get(f"/api/v1/nests/{nest.id}/resources/")
         assert resp.status_code == status.HTTP_403_FORBIDDEN

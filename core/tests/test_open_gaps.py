@@ -51,8 +51,6 @@ def nest(eagle_user, eaglet_user):
     return nest
 
 
-# --- events -----------------------------------------------------------------
-
 def in_hours(hours):
     return (timezone.now() + timedelta(hours=hours)).isoformat()
 
@@ -109,15 +107,12 @@ def test_nest_posts_can_be_searched(nest, eagle_user):
     assert [p["content"] for p in found] == ["Read chapter four"]
 
 
-# --- archived nests ---------------------------------------------------------
-
 def test_archived_nest_can_be_restored(nest, boss, eaglet_user):
     base = f"/api/v1/admin/nests/{nest.id}"
     assert client(boss).patch(f"{base}/restore/").status_code == 400
     assert client(boss).patch(f"{base}/archive/").status_code == 200
     assert client(boss).patch(f"{base}/restore/").data["data"]["status"] == "forming"
     assert Nest.objects.filter(pk=nest.pk, is_active=True).exists()
-    # Mentees may have moved on, so they are not put back.
     assert not NestMembership.objects.filter(user=eaglet_user, status="active").exists()
 
 
@@ -127,8 +122,6 @@ def test_nest_of_an_inactive_mentor_stays_archived(nest, boss, eagle_user):
     User.objects.filter(pk=eagle_user.pk).update(is_active=False)
     assert client(boss).patch(f"{base}/restore/").status_code == 400
 
-
-# --- store ------------------------------------------------------------------
 
 @pytest.fixture
 def paid_order(eaglet_user):
@@ -220,8 +213,6 @@ def test_draft_products_are_hidden_from_the_public(api_client, boss):
     assert client(boss).get(url).status_code == 200
 
 
-# --- drafts, docs, donation codes -------------------------------------------
-
 def test_mentors_cannot_list_each_others_drafts(nest, eagle_user, eaglet_user, user_factory):
     other = user_factory(email="other@test.com", role="eagle")
     for title, published, visibility in (
@@ -274,8 +265,6 @@ def test_donation_codes_are_limited_per_hour(sms):
             pass
     assert sms.call_count == 10
 
-
-# --- accounts deleted before the fix ----------------------------------------
 
 def test_old_deleted_accounts_are_anonymised(nest, eaglet_user, eagle_user):
     User.objects.filter(pk=eaglet_user.pk).update(deleted_at=timezone.now(), is_active=False)

@@ -20,7 +20,6 @@ _ZERO_BLOCK = {
     "next_level": 1,
     "points_to_next": None,
     "mentor_eligible": False,
-    # FE-shape aliases (MenteeLevelCard reads these).
     "points": 0,
     "next_threshold": None,
     "progress_pct": 0,
@@ -94,7 +93,6 @@ def compute_level(user) -> dict:
             "next_level": first.level if first else None,
             "points_to_next": (first_threshold - points_total) if first else None,
             "mentor_eligible": False,
-            # FE-shape aliases.
             "points": points_total,
             "next_threshold": first_threshold,
             "progress_pct": min(100, max(0, progress_pct)),
@@ -105,7 +103,6 @@ def compute_level(user) -> dict:
         (c for c in configs if c.level > current_config.level), None,
     )
     next_threshold = next_cfg.points_required if next_cfg else None
-    # Progress within current level band: 0% at current threshold, 100% at next.
     if next_cfg is not None:
         band = next_cfg.points_required - current_config.points_required
         progress_pct = int(
@@ -122,7 +119,6 @@ def compute_level(user) -> dict:
             next_threshold - points_total if next_threshold is not None else None
         ),
         "mentor_eligible": bool(current_config.unlocks_mentor_application),
-        # FE-shape aliases.
         "points": points_total,
         "next_threshold": next_threshold,
         "progress_pct": min(100, max(0, progress_pct)),

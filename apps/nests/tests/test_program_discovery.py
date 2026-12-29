@@ -19,10 +19,6 @@ from core.testing import approve_member
 User = get_user_model()
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
 @pytest.fixture
 def eagle(db):
     return approve_member(User.objects.create_user(
@@ -77,10 +73,6 @@ def auth_client():
     return _auth
 
 
-# ---------------------------------------------------------------------------
-# AC-2: Discovery payload
-# ---------------------------------------------------------------------------
-
 @pytest.mark.django_db
 def test_nest_detail_embeds_program(auth_client, eaglet, nest, program):
     client = auth_client(eaglet)
@@ -110,10 +102,6 @@ def test_nest_detail_current_program_null_when_no_active(auth_client, eaglet, ne
     assert resp.json()["data"]["current_program"] is None
 
 
-# ---------------------------------------------------------------------------
-# AC-3: ?nest= filter
-# ---------------------------------------------------------------------------
-
 @pytest.mark.django_db
 def test_program_list_filters_by_nest_query(auth_client, eagle, nest, nest_b):
     Program.objects.create(nest=nest, name="Prog A", status="active")
@@ -123,7 +111,6 @@ def test_program_list_filters_by_nest_query(auth_client, eagle, nest, nest_b):
     resp = client.get(f"/api/v1/nests/programs/?nest={nest.id}")
     assert resp.status_code == 200
     names = [p["name"] for p in resp.json().get("data", resp.json().get("results", resp.json()))]
-    # Account for either wrapped or DRF default response shape
     body = resp.json()
     items = body.get("data") or body.get("results") or body
     if isinstance(items, dict) and "results" in items:
@@ -132,10 +119,6 @@ def test_program_list_filters_by_nest_query(auth_client, eagle, nest, nest_b):
     assert "Prog A" in names
     assert "Prog B" not in names
 
-
-# ---------------------------------------------------------------------------
-# AC-6: single-active invariant
-# ---------------------------------------------------------------------------
 
 @pytest.mark.django_db
 def test_cannot_create_second_active_program(auth_client, eagle, nest):
@@ -148,7 +131,6 @@ def test_cannot_create_second_active_program(auth_client, eagle, nest):
     )
     assert resp.status_code == 400, resp.content
     body = resp.json()
-    # ValidationError shape
     assert "ActiveProgramExists" in str(body) or "active program already exists" in str(body).lower()
 
 
@@ -163,10 +145,6 @@ def test_can_create_draft_alongside_active(auth_client, eagle, nest):
     )
     assert resp.status_code == 201, resp.content
 
-
-# ---------------------------------------------------------------------------
-# AC-4: IsNestMember allows SAFE_METHODS for INACTIVE
-# ---------------------------------------------------------------------------
 
 @pytest.mark.django_db
 def test_inactive_member_can_get_posts(auth_client, eaglet, nest):
@@ -187,10 +165,6 @@ def test_inactive_member_cannot_create_post(auth_client, eaglet, nest):
     )
     assert resp.status_code == 403, resp.content
 
-
-# ---------------------------------------------------------------------------
-# AC-5: ProgramRulesLocked
-# ---------------------------------------------------------------------------
 
 @pytest.mark.django_db
 def test_can_add_objective_before_enrollment(auth_client, eagle, nest):

@@ -126,7 +126,6 @@ class ProductViewSet(ViewSet):
         serializer = ProductCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         product = StoreService.create_product(request.user, serializer.validated_data)
-        # Handle file uploads (images field from multipart form)
         images = request.FILES.getlist("images")
         if images:
             StoreService.upload_product_images(request.user, str(product.id), images)
@@ -141,7 +140,6 @@ class ProductViewSet(ViewSet):
         serializer = ProductCreateSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         product = StoreService.update_product(request.user, pk, serializer.validated_data)
-        # Handle file uploads on update too
         images = request.FILES.getlist("images")
         if images:
             StoreService.upload_product_images(request.user, str(product.id), images)
@@ -378,7 +376,6 @@ class AdminOrderViewSet(ViewSet):
             request.user, pk, new_status, serializer.validated_data.get("note", "")
         )
 
-        # Fire shipped email to customer
         if new_status == Order.Status.SHIPPED:
             from apps.notifications.tasks import send_email_notification, send_guest_email_notification
             ctx = {
@@ -402,7 +399,6 @@ class AdminOrderViewSet(ViewSet):
                 )
 
         order.refresh_from_db()
-        # Re-fetch with full relations for response
         order = (
             Order.objects
             .prefetch_related(
@@ -414,10 +410,6 @@ class AdminOrderViewSet(ViewSet):
         )
         return success(AdminOrderDetailSerializer(order).data)
 
-
-# =============================================================================
-# Payment Views (MM-20)
-# =============================================================================
 
 class InitializePaymentView(APIView):
     """
@@ -554,13 +546,9 @@ class PaystackWebhookView(APIView):
         return Response({"status": "ok"}, status=status.HTTP_200_OK)
 
 
-# ---------------------------------------------------------------------------
-# TEMP STUBS — guest checkout being removed in a separate plan.
-# These exist solely so apps/store/urls.py can import them. Returns 410 Gone
-# so any client hitting the route gets a clear "feature removed" signal
-# rather than a silent 404 or a misleading 501.
-# Remove these classes AND the matching urls.py entries together.
-# ---------------------------------------------------------------------------
+# Temporary stubs so apps/store/urls.py can import them: guest checkout is
+# gone, and 410 tells clients so more clearly than a 404 or 501 would.
+# Remove these classes and the matching urls.py entries together.
 
 
 class GuestCheckoutView(APIView):

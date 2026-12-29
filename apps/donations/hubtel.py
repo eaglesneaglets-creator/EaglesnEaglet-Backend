@@ -17,6 +17,8 @@ import requests
 from django.conf import settings
 from rest_framework.exceptions import ValidationError
 
+from core.db import release_shared_connection
+
 logger = logging.getLogger(__name__)
 
 
@@ -55,7 +57,6 @@ class HubtelClient:
         Returns Hubtel channel string: mtn-gh, vodafone-gh, or tigo-gh.
         """
         digits = re.sub(r"[\s\-\(\)+]", "", phone)
-        # Normalise to local format for prefix matching
         local = digits[3:] if digits.startswith("233") else digits
         local = "0" + local if not local.startswith("0") else local
 
@@ -114,7 +115,6 @@ class HubtelClient:
         account = settings.HUBTEL_POS_SALES_ID or settings.HUBTEL_MERCHANT_ID or ''
         url = cls.BASE_URL.format(account=account)
 
-        # Use provided channel or auto-detect from phone number
         detected_channel = channel or cls.detect_channel(phone)
 
         payload = {
@@ -130,6 +130,7 @@ class HubtelClient:
 
         logger.info("Hubtel initiating payment to URL: %s with channel: %s", url, detected_channel)
 
+        release_shared_connection()
         try:
             resp = requests.post(
                 url,
@@ -170,6 +171,7 @@ class HubtelClient:
         """
         account = settings.HUBTEL_POS_SALES_ID
         url = f"{cls.STATUS_URL.format(account=account)}?clientReference={client_reference}"
+        release_shared_connection()
         try:
             resp = requests.get(url, headers=cls._auth_header(), timeout=15)
             resp.raise_for_status()

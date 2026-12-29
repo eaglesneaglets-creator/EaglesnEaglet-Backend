@@ -29,11 +29,9 @@ class JsonFormatter(logging.Formatter):
             'line': record.lineno,
         }
 
-        # Add exception info if present
         if record.exc_info:
             log_data['exception'] = self.formatException(record.exc_info)
 
-        # Add extra context fields
         extra_fields = (
             'request_id', 'user_id', 'ip', 'path',
             'method', 'status_code', 'duration_ms',
@@ -80,7 +78,6 @@ class SensitiveDataFilter(logging.Filter):
         'session_key',
     })
 
-    # Pre-compiled regex patterns for message-level masking
     _MESSAGE_PATTERNS = [
         re.compile(
             r'({field}\s*[=:]\s*)[^\s,\}}"\']+'.format(field=field),
@@ -108,11 +105,9 @@ class SensitiveDataFilter(logging.Filter):
 
     def filter(self, record):
         """Filter and mask sensitive data in the log record."""
-        # 1. Mask sensitive patterns in the message string
         if hasattr(record, 'msg') and isinstance(record.msg, str):
             record.msg = self._mask_message(record.msg)
 
-        # 2. Mask sensitive values in extra attributes
         for attr_name in list(vars(record)):
             if attr_name.startswith('_') or attr_name in self._SKIP_ATTRS:
                 continue
@@ -126,7 +121,6 @@ class SensitiveDataFilter(logging.Filter):
             elif isinstance(value, (list, tuple)):
                 setattr(record, attr_name, self._mask_sequence(value))
 
-        # Always return True — we mask data but never suppress log records
         return True
 
     def _is_sensitive_key(self, key):

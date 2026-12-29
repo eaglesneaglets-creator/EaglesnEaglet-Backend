@@ -27,7 +27,6 @@ def custom_exception_handler(exc, context):
         }
     }
     """
-    # Convert Django exceptions to DRF exceptions
     if isinstance(exc, Http404):
         exc = ResourceNotFoundException()
     elif isinstance(exc, PermissionDenied):
@@ -35,11 +34,9 @@ def custom_exception_handler(exc, context):
     elif isinstance(exc, DjangoValidationError):
         exc = ValidationError(detail=exc.messages)
 
-    # Get the standard DRF response
     response = exception_handler(exc, context)
 
     if response is not None:
-        # Extract error details
         error_details = None
         error_message = 'An error occurred'
 
@@ -47,7 +44,6 @@ def custom_exception_handler(exc, context):
             """Extract a clean string message from various error formats."""
             if isinstance(value, list):
                 if value:
-                    # Get first item and extract string
                     first = value[0]
                     if hasattr(first, 'message'):
                         return str(first.message) if first.message else str(first)
@@ -58,18 +54,15 @@ def custom_exception_handler(exc, context):
             return str(value)
 
         if isinstance(response.data, dict):
-            # Handle nested error structures
             if 'detail' in response.data:
                 error_message = extract_message(response.data['detail'])
             elif 'non_field_errors' in response.data:
                 error_message = extract_message(response.data['non_field_errors'])
                 error_details = response.data
             elif 'error' in response.data and isinstance(response.data['error'], dict):
-                # Already formatted error
                 error_message = response.data['error'].get('message', 'An error occurred')
                 error_details = response.data['error'].get('details')
             else:
-                # Field-level validation errors
                 error_message = 'Validation failed'
                 error_details = {}
                 for field, errors in response.data.items():
@@ -77,7 +70,6 @@ def custom_exception_handler(exc, context):
                         error_details[field] = extract_message(errors)
                     else:
                         error_details[field] = extract_message(errors)
-                # Use first field error as main message if only one field has errors
                 if len(error_details) == 1:
                     error_message = list(error_details.values())[0]
         elif isinstance(response.data, list):
@@ -105,14 +97,12 @@ def custom_exception_handler(exc, context):
         if error_code:
             error_response['error']['error_code'] = error_code
 
-        # Add request ID if available
         request = context.get('request')
         if request and hasattr(request, 'request_id'):
             error_response['error']['request_id'] = request.request_id
 
         response.data = error_response
 
-        # Log the error
         if response.status_code >= 500:
             logger.error(
                 f'Server error: {error_message}',
@@ -135,10 +125,6 @@ def custom_exception_handler(exc, context):
 
     return response
 
-
-# =============================================================================
-# Custom Exceptions
-# =============================================================================
 
 class BusinessLogicException(APIException):
     """Custom exception for business logic errors."""

@@ -154,7 +154,6 @@ class InitiateDonationView(APIView):
                 status=status.HTTP_200_OK,
             )
 
-        # Anonymous donors must have a valid OTP verified token
         if donor is None:
             otp_token = request.data.get("otp_token", "").strip()
             if not otp_token:
@@ -383,7 +382,6 @@ class AdminDonationStatsView(APIView):
 
     def get(self, request):
         stats = DonationService.get_admin_stats()
-        # Serialize recent_donations queryset
         stats["recent_donations"] = DonationSerializer(
             stats["recent_donations"], many=True
         ).data

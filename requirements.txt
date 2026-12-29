@@ -42,6 +42,7 @@ django_celery_results==2.6.0
 djangorestframework==3.18.2
 djangorestframework_simplejwt==5.5.1
 drf-spectacular==0.29.0
+drf-spectacular-sidecar==2026.10.1
 factory_boy==3.3.3
 Faker==40.4.0
 filelock==4.7.0
@@ -77,6 +78,7 @@ pre_commit==4.5.1
 prompt_toolkit==3.0.52
 psycopg==3.3.3
 psycopg-binary==3.3.3
+psycopg-pool==3.3.4
 py-ubjson==0.16.1
 pyasn1==0.6.5
 pyasn1_modules==0.4.2

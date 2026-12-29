@@ -1,7 +1,5 @@
 """
 User Profile + Onboarding + Upload Views
-
-Auto-extracted from monolithic views.py during Phase 11.5-04 split.
 """
 
 import logging
@@ -28,11 +26,9 @@ from ..serializers import (
 )
 from ..validators import validate_cv_file, validate_image_file
 
-# ─── Post-approval KYC edit policy (two-tier, v1) ───────────────────────────
-# Approved profiles may edit contact/preference data freely from the Settings
-# Profile section. Identity fields (and the immutable Code of Conduct
-# snapshot) stay locked — changing those requires contacting support until a
-# re-verification pipeline exists.
+# Approved profiles may edit contact/preference data freely. Identity fields
+# and the Code of Conduct snapshot stay locked: changing those requires
+# contacting support until a re-verification pipeline exists.
 
 MENTOR_APPROVED_SAFE_FIELDS = {
     'location', 'marital_status', 'employment_status', 'phone_number',
@@ -106,7 +102,6 @@ class EagletOnboardingView(APIView):
     def post(self, request):
         profile, _ = EagletProfile.objects.get_or_create(user=request.user)
 
-        # Check if already completed
         if profile.onboarding_completed:
             return Response({
                 'success': False,
@@ -121,7 +116,6 @@ class EagletOnboardingView(APIView):
         serializer.is_valid(raise_exception=True)
         serializer.save(eaglet_profile=profile)
 
-        # Send welcome email
         try:
             from ..tasks import send_eaglet_welcome_email
             send_eaglet_welcome_email.delay(str(request.user.id))
@@ -153,10 +147,6 @@ class EagletSkipOnboardingView(APIView):
         })
 
 
-# =============================================================================
-# NEW PROFILE/KYC VIEWS (PM Requirements - Both roles need approval)
-# =============================================================================
-
 class MentorProfileView(APIView):
     """
     Get or update mentor profile/KYC (NEW PM requirements).
@@ -178,13 +168,11 @@ class MentorProfileView(APIView):
     def patch(self, request):
         kyc, _ = MentorKYC.objects.get_or_create(user=request.user)
 
-        # Approved profiles: safe fields editable, identity fields locked.
         if kyc.status == 'approved':
             locked = set(request.data.keys()) - MENTOR_APPROVED_SAFE_FIELDS
             if locked:
                 return _locked_field_response(locked)
 
-        # Allow editing for draft, rejected, and requires_changes status
         if kyc.status in ['submitted', 'under_review']:
             return Response({
                 'success': False,
@@ -226,13 +214,11 @@ class MenteeProfileView(APIView):
     def patch(self, request):
         kyc, _ = MenteeKYC.objects.get_or_create(user=request.user)
 
-        # Approved profiles: safe fields editable, identity fields locked.
         if kyc.status == 'approved':
             locked = set(request.data.keys()) - MENTEE_APPROVED_SAFE_FIELDS
             if locked:
                 return _locked_field_response(locked)
 
-        # Allow editing for draft, rejected, and requires_changes status
         if kyc.status in ['submitted', 'under_review']:
             return Response({
                 'success': False,
@@ -293,7 +279,6 @@ class ProfileSubmitView(APIView):
                 }
             }, status=status.HTTP_404_NOT_FOUND)
 
-        # Check if already submitted
         if kyc.status in ['submitted', 'under_review', 'approved']:
             return Response({
                 'success': False,
@@ -304,9 +289,7 @@ class ProfileSubmitView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Try to submit using the model's submit method
         if kyc.submit():
-            # Send confirmation email
             try:
                 from ..tasks import send_profile_submitted_email
                 send_profile_submitted_email.delay(str(request.user.id), 'mentor')
@@ -345,7 +328,6 @@ class ProfileSubmitView(APIView):
                 }
             }, status=status.HTTP_404_NOT_FOUND)
 
-        # Check if already submitted
         if kyc.status in ['submitted', 'under_review', 'approved']:
             return Response({
                 'success': False,
@@ -356,9 +338,7 @@ class ProfileSubmitView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Try to submit using the model's submit method
         if kyc.submit():
-            # Send confirmation email
             try:
                 from ..tasks import send_profile_submitted_email
                 send_profile_submitted_email.delay(str(request.user.id), 'mentee')
@@ -396,7 +376,6 @@ class UploadDisplayPictureView(APIView):
     def post(self, request):
         user = request.user
 
-        # Get the appropriate KYC model
         if user.is_eagle:
             kyc, _ = MentorKYC.objects.get_or_create(user=user)
         elif user.is_eaglet:
@@ -411,7 +390,6 @@ class UploadDisplayPictureView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Check if profile is locked
         if kyc.status == 'approved':
             return Response({
                 'success': False,
@@ -432,7 +410,6 @@ class UploadDisplayPictureView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Get uploaded file
         file = request.FILES.get('file') or request.FILES.get('display_picture')
         if not file:
             return Response({
@@ -444,7 +421,6 @@ class UploadDisplayPictureView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Validate the file using our validator
         try:
             validate_image_file(file)
         except Exception as e:
@@ -457,7 +433,6 @@ class UploadDisplayPictureView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Upload via Cloudinary with optimization
         from core.storage import upload_to_cloudinary, get_optimized_url
         try:
             result = upload_to_cloudinary(file, 'profile_pictures')
@@ -471,7 +446,6 @@ class UploadDisplayPictureView(APIView):
         secure_url = result.get('secure_url')
         public_id = result.get('public_id')
 
-        # Store secure_url directly — display_picture is now a URLField
         if secure_url:
             type(kyc).objects.filter(pk=kyc.pk).update(display_picture=secure_url)
 
@@ -487,7 +461,7 @@ class UploadDisplayPictureView(APIView):
 
 class AvatarView(APIView):
     """
-    Profile avatar — upload or remove (Phase 32-01).
+    Profile avatar — upload or remove.
 
     POST   /api/v1/auth/me/avatar/   (multipart: avatar|file)
     DELETE /api/v1/auth/me/avatar/
@@ -495,7 +469,7 @@ class AvatarView(APIView):
     DELIBERATELY NO KYC STATUS CHECK. This is a *profile* field, not a KYC field.
     `UploadDisplayPictureView` above intentionally blocks once KYC is
     approved/submitted/under_review because `display_picture` is an identity
-    verification artifact (a Phase 21 immutability contract) — but that lock meant
+    verification artifact — but that lock meant
     every fully-onboarded user was unable to change their photo at all. Do NOT add a
     status gate here; the two concerns are separate by design.
 
@@ -627,7 +601,6 @@ class UploadCVView(APIView):
     def post(self, request):
         user = request.user
 
-        # Get the appropriate KYC model
         if user.is_eagle:
             kyc, _ = MentorKYC.objects.get_or_create(user=user)
         elif user.is_eaglet:
@@ -642,7 +615,6 @@ class UploadCVView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Check if profile is locked
         if kyc.status == 'approved':
             return Response({
                 'success': False,
@@ -663,7 +635,6 @@ class UploadCVView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Get uploaded file
         file = request.FILES.get('file') or request.FILES.get('cv')
         if not file:
             return Response({
@@ -675,7 +646,6 @@ class UploadCVView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Validate the file using our validator
         try:
             validate_cv_file(file)
         except Exception as e:
@@ -688,7 +658,6 @@ class UploadCVView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Upload to Cloudinary and store the secure_url directly
         from core.private_docs import signed_document_url, upload_private_document
         try:
             stored_ref = upload_private_document(file, 'cvs')
@@ -707,8 +676,3 @@ class UploadCVView(APIView):
             },
             'message': 'CV uploaded successfully.'
         })
-
-
-# =============================================================================
-# GOOGLE OAUTH VIEWS
-# =============================================================================

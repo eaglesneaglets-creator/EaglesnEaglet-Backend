@@ -14,8 +14,8 @@ class _UserSummarySerializer(serializers.Serializer):
     is_platform_staff = serializers.BooleanField(read_only=True)
     avatar = serializers.SerializerMethodField()
 
-    def get_avatar(self, obj):
-        """Delegate to User.avatar_url (Phase 32-01) — the single fallback impl.
+    def get_avatar(self, obj) -> str | None:
+        """Delegate to User.avatar_url — the single fallback impl.
 
         Previously re-derived avatar → profile_picture_url here, which also missed
         the KYC rung, so admin lists showed initials for users whose only picture

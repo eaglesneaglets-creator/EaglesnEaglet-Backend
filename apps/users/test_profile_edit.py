@@ -42,7 +42,7 @@ class TestApprovedMentorProfileEdit:
         assert resp.data['success'] is True
         kyc = MentorKYC.objects.get(user=approved_mentor)
         assert kyc.location == 'Accra, Ghana'
-        assert kyc.status == 'approved'  # status untouched by safe edits
+        assert kyc.status == 'approved'
 
     def test_identity_field_locked_when_approved(self, api_client, approved_mentor):
         api_client.force_authenticate(user=approved_mentor)

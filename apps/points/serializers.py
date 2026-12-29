@@ -5,6 +5,8 @@ Read and write serializers for point transactions, leaderboard,
 badges, and configuration.
 """
 
+from datetime import datetime
+
 from rest_framework import serializers
 
 
@@ -93,11 +95,11 @@ class LeaderboardEntrySerializer(serializers.Serializer):
     avatar_url = serializers.SerializerMethodField()
     total_points = serializers.IntegerField()
 
-    def get_user(self, obj):
+    def get_user(self, obj) -> dict[str, str]:
         return {"id": obj.get("user__id")}
 
-    def get_avatar_url(self, obj):
-        """Resolve the avatar from the aggregate's columns (Phase 32-01).
+    def get_avatar_url(self, obj) -> str | None:
+        """Resolve the avatar from the aggregate's columns.
 
         The leaderboard is a `.values()` aggregate of dicts, not model instances, so
         `User.avatar_url` isn't callable here. Mirrors that property's precedence
@@ -129,34 +131,34 @@ class BadgeSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    def _get_user_badge(self, obj):
-        """Cached lookup of UserBadge for current user + badge."""
+    def _for_current_user(self, key, load):
+        """Load something about the current user once, however many badges there are."""
         request = self.context.get("request")
         if not request or not request.user.is_authenticated:
-            return None
-        cache_key = f"_ub_{obj.id}"
-        if not hasattr(request, "_badge_cache"):
-            request._badge_cache = {}
-        if cache_key not in request._badge_cache:
-            from apps.points.models import UserBadge
-            request._badge_cache[cache_key] = UserBadge.objects.filter(
-                user=request.user, badge=obj
-            ).first()
-        return request._badge_cache[cache_key]
+            return {}
+        if key not in self.context:
+            self.context[key] = load(request.user)
+        return self.context[key]
 
-    def get_earned(self, obj):
+    def _get_user_badge(self, obj):
+        from apps.points.models import UserBadge
+        earned = self._for_current_user(
+            "_earned_badges",
+            lambda user: {ub.badge_id: ub for ub in UserBadge.objects.filter(user=user)},
+        )
+        return earned.get(obj.id)
+
+    def get_earned(self, obj) -> bool:
         return self._get_user_badge(obj) is not None
 
-    def get_earned_at(self, obj):
+    def get_earned_at(self, obj) -> datetime | None:
         ub = self._get_user_badge(obj)
         return ub.earned_at if ub else None
 
-    def get_progress(self, obj):
-        request = self.context.get("request")
-        if not request or not request.user.is_authenticated:
-            return 0
+    def get_progress(self, obj) -> int:
         from apps.points.services import PointService
-        return PointService.get_badge_progress(request.user, obj)
+        stats = self._for_current_user("_badge_stats", PointService._build_badge_stats)
+        return stats.get(obj.criteria_type, 0)
 
 
 class UserBadgeSerializer(serializers.ModelSerializer):

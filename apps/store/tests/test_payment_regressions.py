@@ -85,7 +85,7 @@ def test_second_payment_is_flagged_for_refund(order):
 def pay_twice(user, order):
     references = []
     for _ in range(2):
-        with patch(INIT, return_value={}):
+        with patch(INIT, return_value={"authorization_url": "https://pay.example.test/", "reference": "R"}):
             r = client(user).post(f"/api/v1/store/orders/{order.id}/initialize-payment/", {}, format="json")
         assert r.status_code == 200
         order.refresh_from_db()

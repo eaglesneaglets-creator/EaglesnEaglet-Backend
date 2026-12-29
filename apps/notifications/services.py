@@ -114,7 +114,6 @@ class NotificationService:
             await channel_layer.group_send(group_name, payload)
             logger.debug("WS push sent: %s → group %s", notification.notification_type, group_name)
         except Exception as exc:
-            # WS push failure is non-critical — notification is already saved in DB
             logger.error("WS push failed for notification %s: %s", notification.id, exc)
 
     @staticmethod

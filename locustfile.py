@@ -9,7 +9,6 @@ class APIUser(HttpUser):
 
     @task(1)
     def nests_unauth(self):
-        # Even if 401, it tests the application overhead & DB 
         with self.client.get("/api/v1/nests/", catch_response=True) as response:
             if response.status_code in [200, 401, 403]:
                 response.success()

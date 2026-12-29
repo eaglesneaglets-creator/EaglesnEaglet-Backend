@@ -25,11 +25,7 @@ from apps.store.payments import PaystackService
 from apps.store.services import StoreService
 
 
-# ── Fixtures ─────────────────────────────────────────────────────────────────
-
-# SECURITY NOTE: This is a test placeholder key used ONLY in unit tests.
-# It is NOT a real Paystack secret key. The @override_settings decorator
-# ensures this value is only used during test execution, never in production.
+# Made-up key, used only in these tests.
 TEST_PAYSTACK_SECRET = "test_paystack_secret_key_for_unit_tests_only"
 
 
@@ -56,8 +52,6 @@ def _make_sig(payload: bytes, secret: str = TEST_PAYSTACK_SECRET) -> str:
     """Helper: compute valid HMAC-SHA512 hex digest for a payload."""
     return hmac_mod.new(secret.encode(), payload, hashlib.sha512).hexdigest()
 
-
-# ── validate_webhook_signature ────────────────────────────────────────────────
 
 @override_settings(PAYSTACK_SECRET_KEY=TEST_PAYSTACK_SECRET)
 def test_valid_signature_accepted():
@@ -90,11 +84,8 @@ def test_empty_signature_rejected():
 def test_missing_secret_key_always_rejects():
     """If PAYSTACK_SECRET_KEY is not configured, all signatures must be rejected."""
     payload = b'{"event":"charge.success"}'
-    # Even a "valid" sig computed with an empty key must fail
     assert PaystackService.validate_webhook_signature(payload, "anything") is False
 
-
-# ── mark_order_paid idempotency ───────────────────────────────────────────────
 
 @pytest.mark.django_db
 def test_mark_order_paid_first_call(pending_order):
@@ -105,7 +96,6 @@ def test_mark_order_paid_first_call(pending_order):
 
 @pytest.mark.django_db
 def test_mark_order_paid_idempotent_second_call_no_update(pending_order, django_assert_num_queries):
-    # First call — writes to DB (SELECT FOR UPDATE + UPDATE)
     StoreService.mark_order_paid(pending_order.paystack_reference, "txn_first")
 
     # Same transaction again (webhook retry) — must NOT issue an UPDATE.
@@ -164,8 +154,6 @@ def test_mark_order_paid_unknown_reference_raises():
     with pytest.raises(NotFound):
         StoreService.mark_order_paid("ref_does_not_exist", "txn_x")
 
-
-# ── Webhook endpoint ──────────────────────────────────────────────────────────
 
 @pytest.mark.django_db
 @override_settings(PAYSTACK_SECRET_KEY=TEST_PAYSTACK_SECRET)
@@ -227,7 +215,7 @@ def test_webhook_missing_reference_does_not_dispatch(mock_task, api):
     """charge.success with no reference field must not dispatch the task."""
     payload = json.dumps({
         "event": "charge.success",
-        "data": {"id": 12345}  # no 'reference' key
+        "data": {"id": 12345}
     }).encode()
     sig = _make_sig(payload)
 
@@ -239,4 +227,3 @@ def test_webhook_missing_reference_does_not_dispatch(mock_task, api):
     )
     assert response.status_code == 200
     mock_task.delay.assert_not_called()
-

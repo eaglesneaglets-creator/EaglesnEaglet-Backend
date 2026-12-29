@@ -134,7 +134,6 @@ class IsNestMember(BasePermission):
         if is_member:
             return True
 
-        # Allow nest owner
         return Nest.objects.filter(
             pk=nest_id,
             eagle=request.user,
@@ -201,7 +200,7 @@ class IsSuperAdmin(BasePermission):
 
 
 class IsNotSuspended(BasePermission):
-    """Deny API access to suspended accounts, live per-request (Phase 26-01).
+    """Deny API access to suspended accounts, live per-request.
 
     Wired into DEFAULT_PERMISSION_CLASSES so it applies platform-wide. Without
     it, a suspended user keeps full API access until their JWT access token

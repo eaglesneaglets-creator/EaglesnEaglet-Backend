@@ -1,4 +1,4 @@
-"""apps.users.views package — split from monolithic views.py in Phase 11.5-04."""
+"""apps.users.views package: all user views, by topic."""
 
 from .auth import (
     RegisterView,

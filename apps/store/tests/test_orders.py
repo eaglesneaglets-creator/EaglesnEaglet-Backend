@@ -58,12 +58,10 @@ class TestCreateOrder:
 
     def test_order_items_snapshot_unit_price(self, api, user, product, admin):
         add_to_cart(api, user, product, 1)
-        # Admin changes price AFTER item in cart but BEFORE checkout
         api.force_authenticate(user=admin)
         api.patch(f"/api/v1/store/products/{product.id}/", {"price": "999.00"}, format="json")
         api.force_authenticate(user=user)
         r = api.post("/api/v1/store/orders/", {}, format="json")
-        # Order should snapshot the price at checkout time (999.00, not 50.00)
         assert float(r.data["data"]["items"][0]["unit_price"]) == 999.0
 
     def test_stock_decremented_after_order(self, api, user, product, db):
@@ -105,8 +103,6 @@ class TestCancelOrder:
         product.refresh_from_db()
         assert product.stock_quantity == 10  # fully restored
 
-
-# ── Payment endpoint tests (MM-20) ────────────────────────────────────────────
 
 import uuid as _uuid
 from decimal import Decimal as _Decimal

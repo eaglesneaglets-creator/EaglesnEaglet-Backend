@@ -31,8 +31,6 @@ def client(user):
     return c
 
 
-# ── Google sign-in ─────────────────────────────────────────────────────────
-
 def google_sign_in(settings, email, role="", **google_fields):
     settings.GOOGLE_OAUTH2_CLIENT_ID = "x"
     settings.GOOGLE_OAUTH2_CLIENT_SECRET = "y"
@@ -86,8 +84,6 @@ def test_google_registration_with_a_role_still_works(settings, role):
     assert user.role == role and not user.is_approved_member
 
 
-# ── Sessions ───────────────────────────────────────────────────────────────
-
 def test_password_change_ends_other_sessions_but_not_this_one(eaglet_user):
     other_device = str(RefreshToken.for_user(eaglet_user))
     r = client(eaglet_user).post("/api/v1/auth/password/change/", {
@@ -99,8 +95,6 @@ def test_password_change_ends_other_sessions_but_not_this_one(eaglet_user):
     fresh = [m.value for m in r.cookies.values() if "refresh" in m.key]
     assert fresh and RefreshToken(fresh[0])["user_id"] == str(eaglet_user.id)
 
-
-# ── Admin approval is enforced by the API ──────────────────────────────────
 
 NEST = {"name": "New nest", "description": "d", "category": "career", "privacy": "public"}
 CAMPAIGN = {"title": "Give", "description": "x", "goal_amount": "1000"}
@@ -132,8 +126,6 @@ def test_mentee_promoted_by_admin_counts_as_approved(user_factory):
     assert mentor.is_approved_member
 
 
-# ── Nest privacy ───────────────────────────────────────────────────────────
-
 @pytest.fixture
 def nest(eagle_user):
     return Nest.objects.create(name="P", eagle=eagle_user, meeting_link=MEETING_LINK)
@@ -160,8 +152,6 @@ def test_mentor_and_admin_see_meeting_link(nest, eagle_user, admin_user):
 def test_nest_list_does_not_leak_meeting_link(nest, eaglet_user):
     assert MEETING_LINK not in str(client(eaglet_user).get("/api/v1/nests/").data)
 
-
-# ── Admin powers and content ───────────────────────────────────────────────
 
 def test_scoped_admin_cannot_suspend_superuser(user_factory):
     boss = user_factory(email="boss@test.com", role="eagle", is_superuser=True, is_staff=True)
@@ -198,8 +188,6 @@ def test_editing_an_assignment_saves(eagle_user, nest):
     assert r.status_code == 200 and assignment.title == "new" and assignment.description == "d"
 
 
-# ── Chat ───────────────────────────────────────────────────────────────────
-
 def test_chat_opens_on_newest_messages_and_pages_back(eagle_user, user_factory):
     from apps.chat.models import Message
     from apps.chat.services import ChatService
@@ -230,8 +218,6 @@ def test_nest_chat_follows_membership(nest, eaglet_user):
     assert not conv.participants.filter(id=eaglet_user.id).exists()
     assert conv.participants.filter(id=nest.eagle_id).exists()
 
-
-# ── Backups ────────────────────────────────────────────────────────────────
 
 @pytest.fixture
 def postgres_settings(settings):

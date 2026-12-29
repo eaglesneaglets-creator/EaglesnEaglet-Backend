@@ -49,7 +49,6 @@ class Command(BaseCommand):
             {"name": "Noise-Cancelling Earbuds",     "category": "Equipment",         "price": Decimal("200.00"), "stock": 15},
         ]
 
-        # Seed categories
         self.stdout.write("Seeding categories...")
         category_map: dict[str, Category] = {}
         for cat_name in CATEGORIES:
@@ -60,7 +59,6 @@ class Command(BaseCommand):
             )
             category_map[cat_name] = category
 
-        # Seed products
         self.stdout.write("Seeding products...")
         created_count = 0
         existing_count = 0
@@ -80,7 +78,6 @@ class Command(BaseCommand):
                 },
             )
 
-            # Idempotent image creation: one primary image per product
             image_url = f"https://picsum.photos/seed/{product_slug}/600/600"
             img, img_created = ProductImage.objects.get_or_create(
                 product=product,
@@ -90,7 +87,6 @@ class Command(BaseCommand):
                     "display_order": 0,
                 },
             )
-            # If image already existed but URL changed (re-seed after clear), update it
             if not img_created and img.image_url != image_url:
                 img.image_url = image_url
                 img.display_order = 0

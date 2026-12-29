@@ -16,6 +16,8 @@ import logging
 from django.conf import settings
 from rest_framework.exceptions import ValidationError
 
+from core.db import release_shared_connection
+
 logger = logging.getLogger(__name__)
 
 
@@ -52,6 +54,7 @@ class PaystackService:
         callback_url = f"{settings.FRONTEND_URL}/store/orders/{order.id}?verify=1"
 
         try:
+            release_shared_connection()
             response = Transaction.initialize(
                 email=email,
                 amount=amount_minor,
@@ -96,6 +99,7 @@ class PaystackService:
         PaystackService._configure()
 
         try:
+            release_shared_connection()
             response = Transaction.verify(reference=reference)
         except Exception as exc:
             logger.error("Paystack verify_payment failed for reference %s: %s", reference, exc)
@@ -108,7 +112,6 @@ class PaystackService:
         # Normalise: SDK may return an object or a dict
         if isinstance(data, dict):
             return data
-        # Object with attributes — convert to dict for consistent downstream use
         return {
             "status": getattr(data, "status", None),
             "id": getattr(data, "id", None),
@@ -129,6 +132,7 @@ class PaystackService:
         PaystackService._configure()
 
         try:
+            release_shared_connection()
             response = Refund.create(
                 transaction=order.paystack_transaction_id,
                 amount=int(order.total_amount * 100),

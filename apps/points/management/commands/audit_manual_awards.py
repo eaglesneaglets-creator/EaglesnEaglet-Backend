@@ -1,5 +1,5 @@
 """
-Audit historical manual point awards against the current PointsPolicy (Phase 31-01).
+Audit historical manual point awards against the current PointsPolicy.
 
 REPORT ONLY — this command never writes. `PointTransaction` is an append-only
 ledger ("Never update or delete"), so any correction must be a *compensating
@@ -59,7 +59,6 @@ class Command(BaseCommand):
                           f"({'enforced' if policy.is_enforced else 'NOT enforced'})")
         self.stdout.write(f"Manual awards in scope: {total_manual}\n")
 
-        # --- 1. Awards over the per-award ceiling ---------------------------
         over_ceiling = qs.filter(points__gt=policy.max_manual_award).order_by("-points")
         count_over = over_ceiling.count()
 
@@ -75,7 +74,6 @@ class Command(BaseCommand):
         if count_over > limit:
             self.stdout.write(f"    … and {count_over - limit} more")
 
-        # --- 2. Awarder/day totals over the daily budget --------------------
         daily = defaultdict(int)
         for row in qs.values("awarded_by__email", "created_at__date").annotate(
             total=Sum("points")

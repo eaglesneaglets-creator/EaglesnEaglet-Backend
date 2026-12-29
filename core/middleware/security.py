@@ -60,33 +60,30 @@ class SecurityHeadersMiddleware:
         _b = f' {_bucket_origins}' if _bucket_origins else ''
         csp_directives = [
             "default-src 'self'",
-            "script-src 'self'",                                    # removed 'unsafe-inline' — XSS protection
+            "script-src 'self'",                                    # no 'unsafe-inline': XSS protection
             "style-src 'self' 'unsafe-inline'",                     # kept for Django admin CSS
             "img-src 'self' data: https:",
             "font-src 'self' https://fonts.gstatic.com",
-            f"connect-src 'self' https://*.cloudinary.com wss://*.up.railway.app{_b}",  # added wss for WebSocket
+            f"connect-src 'self' https://*.cloudinary.com wss://*.up.railway.app{_b}",  # wss for WebSocket
             f"media-src 'self' https://res.cloudinary.com{_b}",     # video/audio from Cloudinary / bucket
             f"frame-src 'self' https://*.cloudinary.com{_b}",
-            "frame-ancestors 'none'",                               # tightened: prevent clickjacking
+            "frame-ancestors 'none'",
             "base-uri 'self'",
             "form-action 'self'",
             "upgrade-insecure-requests",
         ]
         response['Content-Security-Policy'] = '; '.join(csp_directives)
 
-        # Permissions Policy (replaces Feature-Policy)
         response['Permissions-Policy'] = (
             'geolocation=(), microphone=(), camera=(), '
             'payment=(), usb=(), magnetometer=(), gyroscope=()'
         )
 
-        # Additional security headers
         response['X-Content-Type-Options'] = 'nosniff'
-        response['X-Frame-Options'] = 'DENY'  # API never needs to be framed
+        response['X-Frame-Options'] = 'DENY'
         # X-XSS-Protection is deprecated; CSP above provides protection
         response['Referrer-Policy'] = 'strict-origin-when-cross-origin'
 
-        # Remove server header
         if 'Server' in response:
             del response['Server']
 
@@ -99,7 +96,6 @@ class RateLimitByIPMiddleware:
     Uses Redis for distributed rate limiting.
     """
 
-    # Endpoints with stricter rate limits
     SENSITIVE_ENDPOINTS = [
         r'^/api/v\d+/auth/login',
         r'^/api/v\d+/auth/register',
@@ -114,7 +110,6 @@ class RateLimitByIPMiddleware:
     def __call__(self, request):
         from django.core.cache import cache
 
-        # Check if this is a sensitive endpoint
         path = request.path
         is_sensitive = any(p.match(path) for p in self.compiled_patterns)
 
@@ -122,7 +117,6 @@ class RateLimitByIPMiddleware:
             ip = get_client_ip(request)
             cache_key = f'rate_limit:{ip}:{path}'
 
-            # Get current request count
             request_count = cache.get(cache_key, 0)
 
             # Limit: 10 requests per minute for sensitive endpoints by default.
@@ -142,7 +136,6 @@ class RateLimitByIPMiddleware:
                 response["Retry-After"] = "60"
                 return response
 
-            # Increment counter with 60 second expiry
             cache.set(cache_key, request_count + 1, 60)
 
         elif is_non_platform_path(path):
@@ -169,8 +162,3 @@ class RateLimitByIPMiddleware:
             cache.set(cache_key, request_count + 1, 60)
 
         return self.get_response(request)
-
-# SQLInjectionProtectionMiddleware removed in Phase 26-01: the ORM parameterises
-# all queries (injection is prevented at the driver layer), while the regex
-# scanner false-positive-blocked legitimate input — any apostrophe (O'Brien),
-# or prose containing SQL keywords. Security theatre that broke real users.

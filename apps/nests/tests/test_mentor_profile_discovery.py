@@ -87,7 +87,7 @@ def test_discovery_includes_mentor_profile(client_as_mentee, public_nest):
 
 @pytest.mark.django_db
 def test_missing_kyc_is_graceful(client_as_mentee, db):
-    eagle = _make_eagle("no_kyc@test.com")  # no MentorKYC row
+    eagle = _make_eagle("no_kyc@test.com")
     nest = Nest.objects.create(
         name="Bare Nest", eagle=eagle, privacy=Nest.Privacy.PUBLIC, is_active=True,
     )
@@ -132,12 +132,6 @@ def test_no_n_plus_one(client_as_mentee, django_assert_max_num_queries, db):
     assert len(resp.json()["data"]) >= 6
 
 
-# ---------------------------------------------------------------------------
-# Detail page (Phase 28-03) — NestDetailSerializer must embed the same
-# person-first mentor_profile so the mentor public profile page renders the
-# mentor, not the nest. Same source (MentorKYC), same null-safety.
-# ---------------------------------------------------------------------------
-
 @pytest.mark.django_db
 def test_detail_includes_mentor_profile(client_as_mentee, public_nest):
     resp = client_as_mentee.get(f"/api/v1/nests/{public_nest.id}/")
@@ -157,7 +151,7 @@ def test_detail_includes_mentor_profile(client_as_mentee, public_nest):
 
 @pytest.mark.django_db
 def test_detail_missing_kyc_is_graceful(client_as_mentee, db):
-    eagle = _make_eagle("detail_no_kyc@test.com")  # no MentorKYC row
+    eagle = _make_eagle("detail_no_kyc@test.com")
     nest = Nest.objects.create(
         name="Bare Detail Nest", eagle=eagle,
         privacy=Nest.Privacy.PUBLIC, is_active=True,

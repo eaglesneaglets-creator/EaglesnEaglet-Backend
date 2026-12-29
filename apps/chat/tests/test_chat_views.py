@@ -84,7 +84,7 @@ class TestConversationList:
         ChatService.get_or_create_dm(eagle2, eaglet)
         api_client.force_authenticate(user=eagle)
         resp = api_client.get("/api/v1/chat/conversations/")
-        assert len(resp.data["data"]) == 1  # only eagle's DM
+        assert len(resp.data["data"]) == 1
 
 
 class TestCreateDM:
@@ -188,10 +188,9 @@ class TestChattableContacts:
         assert resp.status_code == 200
         ids = [c["id"] for c in resp.data["data"]]
         assert str(eaglet.id) in ids
-        assert str(eagle.id) not in ids  # should not include self
+        assert str(eagle.id) not in ids
 
     def test_eaglet_sees_mentors_and_peers(self, api_client, eagle, eaglet, nest):
-        # Create a second eaglet in the same nest
         eaglet2 = User.objects.create_user(
             email="eaglet2@test.com", password="pass123",
             first_name="Eaglet", last_name="Two",
@@ -203,6 +202,6 @@ class TestChattableContacts:
         resp = api_client.get("/api/v1/chat/contacts/")
         assert resp.status_code == 200
         ids = [c["id"] for c in resp.data["data"]]
-        assert str(eagle.id) in ids      # mentor
+        assert str(eagle.id) in ids
         assert str(eaglet2.id) in ids     # peer
-        assert str(eaglet.id) not in ids  # should not include self
+        assert str(eaglet.id) not in ids

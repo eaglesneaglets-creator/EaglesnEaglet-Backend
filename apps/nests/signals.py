@@ -81,5 +81,5 @@ def sync_progress_on_item_change(sender, instance, **kwargs):
 @receiver(post_save, sender="content.ContentModule")
 @receiver(post_delete, sender="content.ContentModule")
 def sync_progress_on_module_change(sender, instance, created=False, **kwargs):
-    if not created:  # a new module has no items yet
+    if not created:
         sync_nest_progress(instance.nest_id)

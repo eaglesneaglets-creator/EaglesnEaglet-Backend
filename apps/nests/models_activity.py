@@ -1,5 +1,5 @@
 """
-NestActivity — admin-facing audit trail for a Nest (Phase 27-01).
+NestActivity — admin-facing audit trail for a Nest.
 
 Records member joins/leaves/removals, content shared, posts, and admin/mentor
 actions (nest created, archived). Surfaced in the admin nest-detail "Activity"

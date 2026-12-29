@@ -31,7 +31,7 @@ class ProgramAdmin(admin.ModelAdmin):
     list_filter = ("status",)
     search_fields = ("name", "nest__name")
     readonly_fields = ("activated_at", "archived_at", "created_at", "updated_at")
-    autocomplete_fields = ()  # Nest admin not registered yet; can be added later.
+    autocomplete_fields = ()
 
 
 @admin.register(ProgramEnrollment)

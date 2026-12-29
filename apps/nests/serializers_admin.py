@@ -1,12 +1,14 @@
 """
-Admin nest oversight serializers (Phase 27-01).
+Admin nest oversight serializers.
 
 Separate from serializers.py (mentor/eaglet surface) so the admin payloads —
 which expose more (all-nests, derived status, activity) — stay isolated.
 """
 
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from apps.users.constants import with_photo
 from apps.users.models import User
 
 from .models import Nest, NestMembership
@@ -46,7 +48,7 @@ class AdminNestListSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    def get_status(self, obj):
+    def get_status(self, obj) -> str:
         return _derive_status(obj)
 
 
@@ -101,12 +103,14 @@ class AdminNestDetailSerializer(AdminNestListSerializer):
             "shared_content", "recent_activity",
         ]
 
+    @extend_schema_field(AdminMembershipSerializer(many=True))
     def get_members(self, obj):
         qs = obj.memberships.filter(
             status=NestMembership.Status.ACTIVE
-        ).select_related("user")
+        ).select_related(*with_photo("user"))
         return AdminMembershipSerializer(qs, many=True).data
 
+    @extend_schema_field(AdminSharedContentSerializer(many=True))
     def get_shared_content(self, obj):
         # Local import avoids a circular import (services_activity imports models,
         # which the serializers module is part of the same app graph as).
@@ -114,8 +118,9 @@ class AdminNestDetailSerializer(AdminNestListSerializer):
         items = NestAdminService.get_shared_content(obj)
         return AdminSharedContentSerializer(items, many=True).data
 
+    @extend_schema_field(NestActivitySerializer(many=True))
     def get_recent_activity(self, obj):
-        qs = obj.activities.select_related("actor")[:10]
+        qs = obj.activities.select_related(*with_photo("actor"))[:10]
         return NestActivitySerializer(qs, many=True).data
 
 
@@ -140,6 +145,5 @@ class AdminNestCreateSerializer(serializers.Serializer):
 
     def to_internal_value(self, data):
         validated = super().to_internal_value(data)
-        # Swap eagle_id (now a User instance) into the `eagle` key the service expects.
         validated["eagle"] = validated.pop("eagle_id")
         return validated

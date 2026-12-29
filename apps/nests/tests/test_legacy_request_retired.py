@@ -51,10 +51,6 @@ def auth_client():
     return _auth
 
 
-# ---------------------------------------------------------------------------
-# AC-1: POST returns 410
-# ---------------------------------------------------------------------------
-
 @pytest.mark.django_db
 def test_post_returns_410(auth_client, eaglet, nest):
     client = auth_client(eaglet)
@@ -68,17 +64,11 @@ def test_post_returns_410(auth_client, eaglet, nest):
     body = resp.json()
     assert body["error"]["code"] == "LegacyJoinFlowRetired"
     assert "enroll" in body["error"]["migration_endpoint"]
-    # No row created
     assert MentorshipRequest.objects.count() == before
 
 
-# ---------------------------------------------------------------------------
-# AC-2: PATCH returns 410
-# ---------------------------------------------------------------------------
-
 @pytest.mark.django_db
 def test_patch_returns_410(auth_client, eagle, eaglet, nest):
-    # Seed a legacy pending request (simulates pre-14.6 data).
     req = MentorshipRequest.objects.create(
         nest=nest, eaglet=eaglet, message="legacy ask", status="pending",
     )
@@ -91,14 +81,9 @@ def test_patch_returns_410(auth_client, eagle, eaglet, nest):
     assert resp.status_code == 410, resp.content
     body = resp.json()
     assert body["error"]["code"] == "LegacyJoinFlowRetired"
-    # Original request unchanged
     req.refresh_from_db()
     assert req.status == "pending"
 
-
-# ---------------------------------------------------------------------------
-# AC-3: GET endpoints remain functional
-# ---------------------------------------------------------------------------
 
 @pytest.mark.django_db
 def test_get_list_still_works(auth_client, eagle, eaglet, nest):
@@ -112,10 +97,6 @@ def test_get_list_still_works(auth_client, eagle, eaglet, nest):
     assert body["success"] is True
     assert len(body["data"]) >= 1
 
-
-# ---------------------------------------------------------------------------
-# AC-4: /enroll/ unaffected
-# ---------------------------------------------------------------------------
 
 @pytest.mark.django_db
 def test_enroll_endpoint_unaffected(auth_client, eaglet, nest, active_program):

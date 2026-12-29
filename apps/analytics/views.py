@@ -78,7 +78,6 @@ class AnalyticsViewSet(ViewSet):
             # this transaction commits, preventing the duplicate-award race.
             User.objects.select_for_update().get(id=request.user.id)
 
-            # Check if already checked in today (now safe under the lock)
             already_checked_in = PointTransaction.objects.filter(
                 user=request.user,
                 activity_type="check_in",
@@ -91,7 +90,6 @@ class AnalyticsViewSet(ViewSet):
                     "error": {"message": "You have already checked in today."}
                 }, status=400)
 
-            # Award points (also runs inside this atomic block)
             txn = PointService.award_points(request.user, "check_in")
 
         if not txn:
@@ -100,7 +98,6 @@ class AnalyticsViewSet(ViewSet):
                 "error": {"message": "Check-in point configuration not found or disabled."}
             }, status=500)
 
-        # Clear cached stats so dashboard reflects new points immediately
         AnalyticsService.clear_dashboard_cache(request.user.id, request.user.role)
 
         return Response({

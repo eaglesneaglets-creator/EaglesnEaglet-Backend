@@ -33,7 +33,6 @@ class TestSendEmailNotification:
     def test_skips_when_user_not_found(self, db):
         from apps.notifications.tasks import send_email_notification
         with patch("apps.notifications.tasks.send_mail") as mock_send:
-            # Non-existent user ID — should not raise, should log warning
             send_email_notification(
                 recipient_id="00000000-0000-0000-0000-000000000000",
                 subject="Test",

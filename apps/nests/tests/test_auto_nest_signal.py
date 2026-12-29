@@ -45,7 +45,6 @@ def test_re_save_approved_does_not_duplicate(eagle):
     initial_count = Nest.objects.filter(eagle=eagle).count()
     assert initial_count == 1, "First save should create one Nest"
 
-    # Re-save with same status — must not duplicate.
     kyc.review_notes = "touched"
     kyc.save()
 

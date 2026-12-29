@@ -10,7 +10,8 @@ from datetime import timedelta
 from typing import Optional
 
 from django.db import transaction
-from django.db.models import Exists, F, OuterRef, Prefetch, Q
+from django.db.models import Exists, F, OuterRef, Prefetch, Q, Subquery, Sum
+from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import (
@@ -18,6 +19,8 @@ from rest_framework.exceptions import (
     PermissionDenied,
     ValidationError,
 )
+
+from apps.users.constants import with_photo
 
 from .models import (
     Nest,
@@ -38,10 +41,6 @@ from .models_program import (
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Nest CRUD
-# ---------------------------------------------------------------------------
-
 class NestService:
     """Handles Nest creation, updates, and querying."""
 
@@ -54,7 +53,6 @@ class NestService:
 
         nest = Nest.objects.create(eagle=eagle, **data)
 
-        # Eagle gets an implicit membership as eagle_scout
         NestMembership.objects.create(
             nest=nest,
             user=eagle,
@@ -80,15 +78,15 @@ class NestService:
     def get_eagle_nests(eagle):
         """Return all Nests owned by an Eagle."""
         # eagle__mentor_kyc joined so NestListSerializer.mentor_profile is N+1-free.
-        return Nest.objects.filter(eagle=eagle).select_related("eagle", "eagle__mentor_kyc")
+        return Nest.objects.filter(eagle=eagle).select_related(*with_photo("eagle"))
 
     @staticmethod
     def get_public_nests():
         """Return active public Nests for browsing."""
         return (
             Nest.objects.filter(is_active=True, privacy=Nest.Privacy.PUBLIC)
-            # eagle__mentor_kyc joined for the mentor_profile embed (Phase 28-01).
-            .select_related("eagle", "eagle__mentor_kyc")
+            # eagle__mentor_kyc joined for the mentor_profile embed.
+            .select_related(*with_photo("eagle"))
         )
 
     @staticmethod
@@ -97,12 +95,8 @@ class NestService:
         return Nest.objects.filter(
             memberships__user=eaglet,
             memberships__status="active",
-        ).select_related("eagle")
+        ).select_related(*with_photo("eagle"))
 
-
-# ---------------------------------------------------------------------------
-# Membership
-# ---------------------------------------------------------------------------
 
 class MembershipService:
     """Handles membership operations: join, approve, remove."""
@@ -122,13 +116,11 @@ class MembershipService:
         if nest.is_full:
             raise ValidationError({"nest": "This Nest is full."})
 
-        # Check for existing active membership
         if NestMembership.objects.filter(
             nest=nest, user=eaglet, status="active"
         ).exists():
             raise ValidationError({"nest": "You are already a member of this Nest."})
 
-        # Check for existing pending request
         if MentorshipRequest.objects.filter(
             nest=nest, eaglet=eaglet, status="pending"
         ).exists():
@@ -175,7 +167,6 @@ class MembershipService:
                 "status": NestMembership.Status.ACTIVE,
             },
         )
-        # If previously removed, reactivate
         if membership.status != "active":
             membership.status = NestMembership.Status.ACTIVE
             membership.save(update_fields=["status"])
@@ -218,7 +209,6 @@ class MembershipService:
         if membership.nest.eagle_id != eagle.id:
             raise PermissionDenied("Only the Nest owner can remove members.")
 
-        # Don't allow removing the Eagle themselves
         if membership.user_id == eagle.id:
             raise ValidationError({"membership": "Cannot remove the Nest owner."})
 
@@ -231,22 +221,37 @@ class MembershipService:
     @staticmethod
     def get_nest_members(nest_id: str, status: Optional[str] = "active"):
         """Return members of a Nest, optionally filtered by status. Excludes the nest owner."""
+        from apps.content.models import ContentProgress
+        from apps.points.models import PointTransaction
+
         qs = (
             NestMembership.objects
             .filter(nest_id=nest_id)
             .exclude(user=F('nest__eagle'))
-            .select_related("user", "nest")
+            .select_related("nest", *with_photo("user"))
+            .annotate(
+                member_points=Coalesce(Subquery(
+                    PointTransaction.objects.filter(user=OuterRef("user"))
+                    .order_by().values("user").annotate(total=Sum("points")).values("total")
+                ), 0),
+                latest_module=Subquery(
+                    ContentProgress.objects.filter(
+                        user=OuterRef("user"), content_item__module__nest=OuterRef("nest"),
+                    )
+                    .order_by("-updated_at").values("content_item__module__title")[:1]
+                ),
+            )
         )
         if status:
             qs = qs.filter(status=status)
-        return qs
+        return qs.order_by("joined_at", "id")  # pages need a fixed order
 
     @staticmethod
     def get_pending_requests(nest_id: str):
         """Return pending mentorship requests for a Nest."""
         return (
             MentorshipRequest.objects.filter(nest_id=nest_id, status="pending")
-            .select_related("eaglet")
+            .select_related(*with_photo("eaglet"))
         )
 
     @staticmethod
@@ -254,14 +259,10 @@ class MembershipService:
         """Return all mentorship requests made by an Eaglet."""
         return (
             MentorshipRequest.objects.filter(eaglet=eaglet)
-            .select_related("nest", "nest__eagle")
+            .select_related("nest", *with_photo("nest__eagle"))
             .order_by("-created_at")
         )
 
-
-# ---------------------------------------------------------------------------
-# Community — posts, resources, events
-# ---------------------------------------------------------------------------
 
 def _can_participate_in_nest(user, nest_id: str) -> bool:
     """True iff ``user`` may post / comment / upload in the given Nest.
@@ -299,7 +300,6 @@ class CommunityService:
 
         post = NestPost.objects.create(nest_id=nest_id, author=author, **data)
 
-        # Award gamification points to eaglets only
         if author.role == "eaglet":
             from apps.points.services import PointService
             PointService.award_points(
@@ -320,8 +320,20 @@ class CommunityService:
         """
         qs = (
             NestPost.objects.filter(nest_id=nest_id)
-            .select_related("author")
-            .prefetch_related("comments__author")
+            .select_related(*with_photo("author"))
+            .prefetch_related(Prefetch(
+                "comments",
+                queryset=(
+                    NestPostComment.objects.filter(parent=None)
+                    .select_related(*with_photo("author"))
+                    .prefetch_related(Prefetch(
+                        "replies",
+                        queryset=NestPostComment.objects.select_related(*with_photo("author")).order_by("created_at"),
+                    ))
+                    .order_by("created_at")
+                ),
+                to_attr="top_level_comments",
+            ))
         )
         if search:
             qs = qs.filter(
@@ -351,7 +363,6 @@ class CommunityService:
         comment = NestPostComment.objects.create(
             post=post, author=author, content=content
         )
-        # Update denormalized count
         NestPost.objects.filter(pk=post_id).update(
             comments_count=F("comments_count") + 1
         )
@@ -388,11 +399,11 @@ class CommunityService:
             qs = qs.filter(post__nest_id=nest_id)
         return (
             qs
-            .select_related("author")
+            .select_related(*with_photo("author"))
             .prefetch_related(
                 Prefetch(
                     "replies",
-                    queryset=NestPostComment.objects.select_related("author").order_by(
+                    queryset=NestPostComment.objects.select_related(*with_photo("author")).order_by(
                         "created_at"
                     ),
                 )
@@ -524,7 +535,7 @@ class CommunityService:
                 nest_id=nest_id,
                 event_date__gte=timezone.now() - CommunityService.ATTENDANCE_CLOSES,
             )
-            .select_related("created_by")
+            .select_related(*with_photo("created_by"))
             .annotate(attended_by_me=Exists(
                 EventAttendance.objects.filter(event=OuterRef("pk"), user=user)
             ))
@@ -562,7 +573,6 @@ class CommunityService:
         if not created:
             raise ValidationError("You have already marked attendance for this event.")
 
-        # Award points to eaglets only
         if user.role == "eaglet":
             from apps.points.services import PointService
             PointService.award_points(
@@ -573,11 +583,6 @@ class CommunityService:
             )
 
         return attendance
-
-
-# ---------------------------------------------------------------------------
-# Program Enrollment lifecycle (plan 14-02)
-# ---------------------------------------------------------------------------
 
 
 class EnrollmentError(Exception):
@@ -632,8 +637,6 @@ def _snapshot_program_rules(program: Program) -> dict:
 class EnrollmentService:
     """Single source of truth for ProgramEnrollment lifecycle transitions."""
 
-    # ------------------------- Apply -------------------------
-
     @staticmethod
     @transaction.atomic
     def apply(*, mentee, nest, message: str = "") -> ProgramEnrollment:
@@ -648,8 +651,7 @@ class EnrollmentService:
                 "This Nest has no active program to apply to."
             )
 
-        # v1 invariants — service-layer pre-check (Postgres partial unique
-        # is the floor; this gives clean error messages cross-DB).
+        # Checked here for a clear message; the partial unique index is the floor.
         if ProgramEnrollment.objects.filter(
             mentee=mentee, status=ProgramEnrollment.Status.PENDING
         ).exists():
@@ -673,8 +675,6 @@ class EnrollmentService:
             mentee.email, nest.name, program.id,
         )
         return enrollment
-
-    # ------------------------- Approve -------------------------
 
     @staticmethod
     @transaction.atomic
@@ -712,8 +712,6 @@ class EnrollmentService:
         )
         return enrollment
 
-    # ------------------------- Reject -------------------------
-
     @staticmethod
     @transaction.atomic
     def reject(*, enrollment_id: str, reviewer, reason: str = "") -> ProgramEnrollment:
@@ -732,8 +730,6 @@ class EnrollmentService:
         ])
         return enrollment
 
-    # ------------------------- Release -------------------------
-
     @staticmethod
     @transaction.atomic
     def release(*, enrollment_id: str, actor, reason: str = "") -> ProgramEnrollment:
@@ -750,8 +746,6 @@ class EnrollmentService:
             "status", "ended_at", "ended_by", "exit_reason", "updated_at",
         ])
         return enrollment
-
-    # ------------------------- Complete -------------------------
 
     @staticmethod
     @transaction.atomic
@@ -791,8 +785,6 @@ class EnrollmentService:
             )
         return enrollment
 
-    # ------------------------- Opt-out request -------------------------
-
     @staticmethod
     @transaction.atomic
     def request_opt_out(*, enrollment_id: str, mentee, reason: str) -> ProgramExitRequest:
@@ -817,8 +809,6 @@ class EnrollmentService:
             reason=reason,
         )
         return exit_req
-
-    # ------------------------- Decide opt-out -------------------------
 
     @staticmethod
     @transaction.atomic
@@ -857,8 +847,6 @@ class EnrollmentService:
                 "status", "ended_at", "ended_by", "exit_reason", "updated_at",
             ])
         return exit_req
-
-    # ------------------------- access_status -------------------------
 
     @staticmethod
     def access_status_for(user) -> dict:
@@ -912,10 +900,6 @@ class EnrollmentService:
             "mentor_eligibility": level["mentor_eligible"],
         }
 
-
-# ---------------------------------------------------------------------------
-# Program discovery helpers (plan 14.5-01)
-# ---------------------------------------------------------------------------
 
 _RULE_SUMMARY_TEMPLATES = {
     "modules_completed": "Complete {n} module{s}",

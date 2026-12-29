@@ -5,8 +5,11 @@ Input validation and output formatting for the store API.
 """
 
 from decimal import Decimal
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from .models import Category, Product, ProductImage, Cart, CartItem, Order, OrderItem, OrderStatusHistory
+
+MONEY = {"type": "string", "format": "decimal"}
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -35,7 +38,7 @@ class ProductListSerializer(serializers.ModelSerializer):
             "stock_quantity", "status", "primary_image", "created_at",
         ]
 
-    def get_primary_image(self, obj):
+    def get_primary_image(self, obj) -> str | None:
         img = next((i for i in obj.images.all() if i.is_primary), None)
         if img is None:
             first = list(obj.images.all())
@@ -86,10 +89,11 @@ class CartItemSerializer(serializers.ModelSerializer):
             "unit_price", "quantity", "subtotal", "primary_image",
         ]
 
+    @extend_schema_field(MONEY)
     def get_subtotal(self, obj):
         return obj.product.price * obj.quantity
 
-    def get_primary_image(self, obj):
+    def get_primary_image(self, obj) -> str | None:
         images = list(obj.product.images.all())
         img = next((i for i in images if i.is_primary), images[0] if images else None)
         return img.image_url if img else None
@@ -105,15 +109,17 @@ class CartSerializer(serializers.ModelSerializer):
         model = Cart
         fields = ["id", "items", "total", "item_count", "updated_at"]
 
+    @extend_schema_field(CartItemSerializer(many=True))
     def get_items(self, obj):
         items = getattr(obj, "items_list", obj.items.select_related("product").prefetch_related("product__images").all())
         return CartItemSerializer(items, many=True).data
 
+    @extend_schema_field(MONEY)
     def get_total(self, obj):
         items = getattr(obj, "items_list", obj.items.select_related("product").all())
         return sum(item.product.price * item.quantity for item in items)
 
-    def get_item_count(self, obj):
+    def get_item_count(self, obj) -> int:
         items = getattr(obj, "items_list", obj.items.all())
         return sum(item.quantity for item in items)
 
@@ -136,6 +142,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
         model = OrderItem
         fields = ["id", "product_name", "product_slug", "quantity", "unit_price", "subtotal"]
 
+    @extend_schema_field(MONEY)
     def get_subtotal(self, obj):
         return obj.unit_price * obj.quantity
 
@@ -150,7 +157,7 @@ class OrderListSerializer(serializers.ModelSerializer):
             "paystack_reference", "created_at",
         ]
 
-    def get_item_count(self, obj):
+    def get_item_count(self, obj) -> int:
         return sum(i.quantity for i in obj.items.all())
 
 
@@ -158,7 +165,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     customer_email = serializers.SerializerMethodField()
 
-    def get_customer_email(self, obj):
+    def get_customer_email(self, obj) -> str:
         if obj.user_id:
             return obj.user.email
         return obj.guest_email or ""
@@ -185,8 +192,6 @@ class CreateOrderSerializer(serializers.Serializer):
     shipping_address = ShippingAddressSerializer(required=False)
 
 
-# ─── Admin Order Serializers ──────────────────────────────────────────────────
-
 class OrderStatusHistorySerializer(serializers.ModelSerializer):
     changed_by_name = serializers.SerializerMethodField()
 
@@ -194,7 +199,7 @@ class OrderStatusHistorySerializer(serializers.ModelSerializer):
         model = OrderStatusHistory
         fields = ["id", "from_status", "to_status", "changed_by_name", "note", "created_at"]
 
-    def get_changed_by_name(self, obj):
+    def get_changed_by_name(self, obj) -> str:
         if obj.changed_by:
             name = f"{obj.changed_by.first_name} {obj.changed_by.last_name}".strip()
             return name or obj.changed_by.email
@@ -215,21 +220,21 @@ class AdminOrderListSerializer(serializers.ModelSerializer):
             "is_guest", "status", "total_amount", "item_count", "created_at",
         ]
 
-    def get_order_number(self, obj):
+    def get_order_number(self, obj) -> str:
         return str(obj.id)[:8].upper()
 
-    def get_customer_name(self, obj):
+    def get_customer_name(self, obj) -> str:
         if obj.user_id:
             return f"{obj.user.first_name} {obj.user.last_name}".strip() or obj.user.email
         return obj.guest_name or "Guest"
 
-    def get_customer_email(self, obj):
+    def get_customer_email(self, obj) -> str:
         return obj.user.email if obj.user_id else (obj.guest_email or "")
 
-    def get_item_count(self, obj):
+    def get_item_count(self, obj) -> int:
         return sum(i.quantity for i in obj.items.all())
 
-    def get_is_guest(self, obj):
+    def get_is_guest(self, obj) -> bool:
         return obj.user_id is None
 
 
@@ -250,18 +255,18 @@ class AdminOrderDetailSerializer(serializers.ModelSerializer):
             "status_history", "created_at",
         ]
 
-    def get_order_number(self, obj):
+    def get_order_number(self, obj) -> str:
         return str(obj.id)[:8].upper()
 
-    def get_customer_name(self, obj):
+    def get_customer_name(self, obj) -> str:
         if obj.user_id:
             return f"{obj.user.first_name} {obj.user.last_name}".strip() or obj.user.email
         return obj.guest_name or "Guest"
 
-    def get_customer_email(self, obj):
+    def get_customer_email(self, obj) -> str:
         return obj.user.email if obj.user_id else (obj.guest_email or "")
 
-    def get_is_guest(self, obj):
+    def get_is_guest(self, obj) -> bool:
         return obj.user_id is None
 
 

@@ -16,7 +16,6 @@ class TestSubmitAttemptGradesMCQ:
         self, eaglet_user, quiz_with_mcq_question, nest_membership
     ):
         quiz, question = quiz_with_mcq_question
-        # Complete all required items first (mock resource gate)
         from unittest.mock import patch
         with patch("apps.content.services.ProgressService.check_resource_gate", return_value=True):
             result = ModuleQuizService.submit_attempt(

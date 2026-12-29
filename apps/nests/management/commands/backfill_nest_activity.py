@@ -1,8 +1,8 @@
 """
-Backfill NestActivity from pre-existing data (Phase 27 follow-up).
+Backfill NestActivity from pre-existing data.
 
 The NestActivity audit log only records events that happen AFTER its signals
-shipped (Phase 27-01). Nests active before then show an empty Activity tab even
+shipped. Nests active before then show an empty Activity tab even
 though they have real posts, shared resources, and members. This one-time command
 reconstructs the missing history from existing rows, dated to each record's real
 `created_at`/`joined_at`.
@@ -53,7 +53,6 @@ class Command(BaseCommand):
                 self.stderr.write(self.style.ERROR(f"Nest {nest_id} not found."))
                 return
 
-        # Which sources are already backfilled? One query, not per-row.
         existing_refs = set(
             NestActivity.objects
             .exclude(metadata__source_ref__isnull=True)

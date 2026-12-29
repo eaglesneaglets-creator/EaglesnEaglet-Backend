@@ -91,8 +91,6 @@ class Command(BaseCommand):
                 summary = ", ".join(f"{h}: {n}" for h, n in hosts.most_common())
                 self.stdout.write(f"  {model._meta.app_label}.{model.__name__}.{name}: {summary}")
 
-    # ── helpers ──────────────────────────────────────────────────────────
-
     def _targets(self):
         for model in apps.get_models():
             if model._meta.app_label in SKIP_APPS or model._meta.proxy or not model._meta.managed:
@@ -142,8 +140,6 @@ class Command(BaseCommand):
             ctype = mimetypes.guess_type(key)[0] or "application/octet-stream"
         object_storage.put_bytes(key, resp.content, ctype)
         return len(resp.content)
-
-    # ── main ───────────────────────────────────────────────────────────
 
     def handle(self, *args, dry_run=False, limit=0, check_sources=False, inventory=False, **options):
         if inventory:

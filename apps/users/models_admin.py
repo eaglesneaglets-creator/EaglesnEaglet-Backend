@@ -142,7 +142,6 @@ class AdminInvite(TimestampMixin, models.Model):
     )
     accepted_at = models.DateTimeField(null=True, blank=True)
 
-    # Optional personal note included in the invite email.
     message = models.TextField(blank=True, max_length=500)
 
     class Meta:

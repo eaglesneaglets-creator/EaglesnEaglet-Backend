@@ -20,8 +20,6 @@ pytestmark = pytest.mark.django_db
 User = get_user_model()
 
 
-# ─── Fixtures ────────────────────────────────────────────────────────────────
-
 def _make_user(email: str, *, role: str = "eagle", is_active: bool = True,
                is_platform_staff: bool = False, is_superuser: bool = False):
     return User.objects.create_user(
@@ -97,17 +95,13 @@ def api():
     return APIClient()
 
 
-# ─── Eligibility ─────────────────────────────────────────────────────────────
-
 def test_mentee_without_kyc_or_engagement_is_not_eligible(mentee):
     """Phase 22-01 opened the gate to mentees with KYC + Level 3 + completed program.
     A bare mentee (no KYC, no level, no completion) still fails — but for the new
     mentee-specific reasons, not the old "mentors only" string."""
     elig = mentee.can_request_admin()
     assert elig["eligible"] is False
-    # New eaglet gate strings:
     assert any("mentee profile must be KYC-approved" in r for r in elig["reasons"])
-    # Eaglet-specific cohort exclusion string (admin/visitor) MUST NOT appear here.
     assert not any("open to mentors and mentees only" in r for r in elig["reasons"])
 
 
@@ -139,8 +133,6 @@ def test_suspended_mentor_not_eligible(eligible_mentor):
     assert any("suspended" in r for r in elig["reasons"])
 
 
-# ─── EOI submission ──────────────────────────────────────────────────────────
-
 def test_submit_eoi_creates_pending(eligible_mentor):
     req = svc.submit_eoi(eligible_mentor, "A" * 60)
     assert req.status == AdminRoleRequest.Status.PENDING
@@ -168,29 +160,23 @@ def test_withdraw_eoi_marks_withdrawn(eligible_mentor):
     assert req.status == AdminRoleRequest.Status.WITHDRAWN
 
 
-# ─── EOI approval / rejection ────────────────────────────────────────────────
-
 def test_approve_eoi_stacks_admin(admin_user, eligible_mentor):
     req = svc.submit_eoi(eligible_mentor, "A" * 60)
     svc.approve_eoi(actor=admin_user, request_id=req.pk, note="welcome aboard")
 
     eligible_mentor.refresh_from_db()
     assert eligible_mentor.is_platform_staff is True
-    # Mentor identity preserved
     assert eligible_mentor.role == "eagle"
     assert eligible_mentor.is_admin is True
     assert eligible_mentor.is_stacked_admin is True
-    # Audit row
     audit = AdminRoleAudit.objects.get(target=eligible_mentor, action="granted")
     assert audit.source == "eoi"
     assert audit.actor == admin_user
-    # First-admin-session flag set
     assert cache.get(svc.first_admin_session_key(eligible_mentor.id)) is True
 
 
 def test_cannot_self_approve(admin_user):
     """Admin can't approve their own EOI (edge case: stacked admin reverts then re-submits)."""
-    # Force admin into mentor state with a pending EOI for this test.
     admin_user.role = "eagle"
     admin_user.save(update_fields=["role"])
     _approve_kyc(admin_user, days_ago=60)
@@ -224,8 +210,6 @@ def test_reject_eoi_marks_rejected(admin_user, eligible_mentor):
     assert eligible_mentor.is_platform_staff is False
 
 
-# ─── Revocation ──────────────────────────────────────────────────────────────
-
 def test_self_revoke_drops_flag(admin_user, second_admin):
     """With two admins, a platform admin can self-revoke."""
     svc.self_revoke_admin(user=second_admin, reason="stepping back")
@@ -245,7 +229,6 @@ def test_self_revoke_blacklists_all_refresh_tokens(admin_user, second_admin):
         OutstandingToken,
     )
 
-    # Simulate two active devices for the demoting admin.
     RefreshToken.for_user(second_admin)
     RefreshToken.for_user(second_admin)
     outstanding = OutstandingToken.objects.filter(user=second_admin)
@@ -342,12 +325,10 @@ def test_signal_auto_revokes_on_suspend(second_admin):
     assert audit.actor is None
 
 
-# ─── Invites ─────────────────────────────────────────────────────────────────
-
 def test_send_invite_creates_row(admin_user):
     invite, raw_token = svc.send_invite(actor=admin_user, email="new@e.test", message="hi")
     assert invite.status == "sent"
-    assert raw_token  # returned to caller for the email link / one-time display
+    assert raw_token
     assert invite.token_hash  # hashed at rest
     assert invite.expires_at > timezone.now()
 
@@ -401,8 +382,6 @@ def test_invite_token_not_serialized(admin_user):
     assert "token_hash" not in data
 
 
-# ─── Audit immutability ──────────────────────────────────────────────────────
-
 def test_audit_row_is_immutable(admin_user, eligible_mentor):
     audit = AdminRoleAudit.objects.create(
         actor=admin_user, target=eligible_mentor,
@@ -414,8 +393,6 @@ def test_audit_row_is_immutable(admin_user, eligible_mentor):
     with pytest.raises(RuntimeError, match="immutable"):
         audit.delete()
 
-
-# ─── HTTP smoke ──────────────────────────────────────────────────────────────
 
 def test_http_submit_eoi(api, eligible_mentor):
     api.force_authenticate(user=eligible_mentor)
@@ -481,19 +458,13 @@ def test_first_admin_session_flag_exposed_then_cleared(api, admin_user, eligible
     res = api.get("/api/v1/auth/me/")
     assert res.json()["data"]["admin_request"]["first_admin_session"] is True
 
-    # Second call: flag should be cleared.
     res = api.get("/api/v1/auth/me/")
     assert res.json()["data"]["admin_request"]["first_admin_session"] is False
 
 
-# ─── Backfill smoke ──────────────────────────────────────────────────────────
-
 def test_backfill_marks_existing_admin(admin_user):
     """Verifies the migration backfilled flag and audit row for admin_user-like users."""
-    # admin_user fixture sets is_platform_staff=True directly; verify is_admin works
     assert admin_user.is_admin is True
-    # Manually-created via fixture doesn't have backfill audit row, so check that
-    # NEW admin grant rows are creatable on top of that baseline.
     assert AdminRoleAudit.objects.filter(target=admin_user).count() >= 0
 
 

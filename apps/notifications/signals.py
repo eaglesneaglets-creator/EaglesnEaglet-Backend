@@ -29,25 +29,22 @@ def notify_on_mentorship_request(sender, instance, created, **kwargs):
     notify Eaglet when their request is approved/rejected."""
 
     if created:
-        # New request → notify the Eagle (nest owner)
         eagle = instance.nest.eagle
         NotificationService.create_notification(
             recipient=eagle,
             notification_type="mentorship_request",
             title="New Mentorship Request",
             message=f"{instance.eaglet.first_name} {instance.eaglet.last_name} wants to join your Nest \"{instance.nest.name}\".",
-            # FE route: requests queue for this nest (was /nest/{id}/settings → 404)
             action_url=f"/eagle/nests/{instance.nest.id}/requests",
         )
     else:
-        # Status changed → notify the Eaglet
         if instance.status == "approved":
             NotificationService.create_notification(
                 recipient=instance.eaglet,
                 notification_type="mentorship_approved",
                 title="Request Approved!",
                 message=f"Your request to join \"{instance.nest.name}\" has been approved. Welcome!",
-                action_url=f"/eaglet/nest/{instance.nest.id}",  # was /nest/{id} → 404
+                action_url=f"/eaglet/nest/{instance.nest.id}",
             )
         elif instance.status == "rejected":
             NotificationService.create_notification(
@@ -55,7 +52,7 @@ def notify_on_mentorship_request(sender, instance, created, **kwargs):
                 notification_type="mentorship_rejected",
                 title="Request Declined",
                 message=f"Your request to join \"{instance.nest.name}\" was not approved.",
-                action_url="/eaglet/nest",  # discover tab (was /nests/browse → 404)
+                action_url="/eaglet/nest",
             )
 
 
@@ -65,7 +62,7 @@ def notify_on_points_awarded(sender, instance, created, **kwargs):
     if not created:
         return
 
-    # Role-aware leaderboard route (was /points → 404).
+    # Role-aware leaderboard route.
     leaderboard = (
         "/eagle/leaderboard" if getattr(instance.user, "role", "") == "eagle"
         else "/eaglet/leaderboard"
@@ -86,7 +83,7 @@ def notify_on_post_like(sender, instance, created, **kwargs):
         return
     author = instance.post.author
     if author == instance.user:
-        return  # Don't notify yourself
+        return
     # FE routes differ by role: /eagle/nests/{id} (plural) vs /eaglet/nest/{id}.
     nest_path = (
         "eagle/nests" if author.role == author.Role.EAGLE else "eaglet/nest"
@@ -107,7 +104,7 @@ def notify_on_post_comment(sender, instance, created, **kwargs):
         return
     author = instance.post.author
     if author == instance.author:
-        return  # Don't notify yourself
+        return
     # FE routes differ by role: /eagle/nests/{id} (plural) vs /eaglet/nest/{id}.
     nest_path = (
         "eagle/nests" if author.role == author.Role.EAGLE else "eaglet/nest"
@@ -119,11 +116,6 @@ def notify_on_post_comment(sender, instance, created, **kwargs):
         message=f"{instance.author.first_name} commented on your post.",
         action_url=f"/{nest_path}/{instance.post.nest_id}",
     )
-
-
-# ---------------------------------------------------------------------------
-# Program enrollments (these replaced MentorshipRequest as the join flow)
-# ---------------------------------------------------------------------------
 
 
 def _status_changed(created, update_fields) -> bool:

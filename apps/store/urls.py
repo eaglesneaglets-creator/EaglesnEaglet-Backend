@@ -29,7 +29,6 @@ urlpatterns = [
     path("cart/items/<uuid:pk>/", CartItemView.as_view(), name="cart-item-detail"),
     path("orders/<uuid:pk>/cancel/", OrderViewSet.as_view({"post": "cancel"}), name="order-cancel"),
     path("admin/orders/<uuid:pk>/update-status/", AdminOrderViewSet.as_view({"patch": "update_status"}), name="admin-order-update-status"),
-    # MM-20: Payment Gateway
     path("orders/<uuid:pk>/initialize-payment/", InitializePaymentView.as_view(), name="order-initialize-payment"),
     path("orders/<uuid:pk>/verify/", VerifyPaymentView.as_view(), name="order-verify"),
     path("webhook/paystack/", PaystackWebhookView.as_view(), name="paystack-webhook"),

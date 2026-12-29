@@ -9,11 +9,9 @@ from pathlib import Path
 from datetime import timedelta
 import os
 
-# Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 
-# Application definition
 DJANGO_APPS = [
     'daphne',  # MUST be before django.contrib.staticfiles — replaces runserver with ASGI server
     'django.contrib.admin',
@@ -32,6 +30,7 @@ THIRD_PARTY_APPS = [
     'corsheaders',
     'django_filters',
     'drf_spectacular',
+    'drf_spectacular_sidecar',
     'django_redis',
     'cloudinary_storage',
     'cloudinary',
@@ -55,7 +54,7 @@ INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
-    'whitenoise.middleware.WhiteNoiseMiddleware',  # Static files
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'core.middleware.security.RateLimitByIPMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -88,7 +87,6 @@ WSGI_APPLICATION = 'eaglesneagletsbackend.wsgi.application'
 ASGI_APPLICATION = 'eaglesneagletsbackend.asgi.application'
 
 
-# Password validation
 AUTH_PASSWORD_VALIDATORS = [
     {
         'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
@@ -109,14 +107,12 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 
-# Internationalization
 LANGUAGE_CODE = 'en-us'
 TIME_ZONE = 'Africa/Accra'
 USE_I18N = True
 USE_TZ = True
 
 
-# Static files
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 STORAGES = {
@@ -128,27 +124,23 @@ STORAGES = {
     },
 }
 
-# Media files
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
 
-# Default primary key field type
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 
-# Custom User Model
 AUTH_USER_MODEL = 'users.User'
 
 
-# Django REST Framework
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'core.authentication.CookieJWTAuthentication',  # cookie-first, Authorization header fallback
     ],
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
-        # Phase 26-01: suspended accounts lose API access live (anonymous passes,
+        # Suspended accounts lose API access live (anonymous passes,
         # so AllowAny endpoints are unaffected).
         'core.permissions.IsNotSuspended',
     ],
@@ -169,10 +161,10 @@ REST_FRAMEWORK = {
         'burst': '60/minute',
         'login': '5/minute',
         'register': '3/minute',
-        'refresh': '20/minute',  # Phase 26-01: cap token-refresh abuse
+        'refresh': '20/minute',
     },
     'EXCEPTION_HANDLER': 'core.exceptions.handlers.custom_exception_handler',
-    'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
+    'DEFAULT_SCHEMA_CLASS': 'core.api_docs.schema.DocumentedSchema',
     'DEFAULT_RENDERER_CLASSES': [
         'rest_framework.renderers.JSONRenderer',
     ],
@@ -187,7 +179,6 @@ REST_FRAMEWORK = {
 }
 
 
-# Simple JWT Settings
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=15),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
@@ -206,7 +197,6 @@ SIMPLE_JWT = {
 }
 
 
-# DRF Spectacular (OpenAPI/Swagger)
 SPECTACULAR_SETTINGS = {
     'TITLE': 'Eagles & Eaglets API',
     'DESCRIPTION': 'Mentorship and capacity-building digital platform API',
@@ -215,26 +205,46 @@ SPECTACULAR_SETTINGS = {
     'SERVE_PERMISSIONS': ['core.permissions.IsAdmin'],  # opened up in settings/local.py
     'COMPONENT_SPLIT_REQUEST': True,
     'SCHEMA_PATH_PREFIX': r'/api/v[0-9]',
+    # Swagger UI is served from here: the CSP blocks scripts from other sites.
+    'SWAGGER_UI_DIST': 'SIDECAR',
+    'SWAGGER_UI_FAVICON_HREF': 'SIDECAR',
+    'SWAGGER_UI_SETTINGS': {
+        'deepLinking': True, 'filter': True, 'docExpansion': 'none', 'defaultModelsExpandDepth': 0,
+    },
+    'PREPROCESSING_HOOKS': ['core.api_docs.schema.drop_hidden'],
+    # Lists of allowed values that would otherwise get a made-up name.
+    'ENUM_NAME_OVERRIDES': {
+        'UserRoleEnum': 'apps.users.models.User.Role',
+        'UserStatusEnum': 'apps.users.models.User.Status',
+        'KYCStatusEnum': 'apps.users.models.MentorKYC.VerificationStatus',
+        'ExpertiseEnum': 'apps.users.constants.EXPERTISE_CHOICES',
+        'MentorshipInterestEnum': 'apps.users.constants.MENTORSHIP_INTEREST_CHOICES',
+        'NestMemberRoleEnum': 'apps.nests.models.NestMembership.MemberRole',
+        'NestMemberStatusEnum': 'apps.nests.models.NestMembership.Status',
+        'ProgramStatusEnum': 'apps.nests.models_program.Program.Status',
+        'CampaignStatusEnum': 'apps.donations.models.Campaign.Status',
+        'DonationStatusEnum': 'apps.donations.models.Donation.Status',
+        'DonationFrequencyEnum': 'apps.donations.models.Donation.Frequency',
+        'ProductStatusEnum': 'apps.store.models.Product.Status',
+        'OrderStatusEnum': 'apps.store.models.Order.Status',
+    },
 }
 
 
-# Session Security
 SESSION_COOKIE_AGE = 900  # 15 minutes
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
-# Perf audit B3: True forced a session write on every session-bearing request.
-# API auth is JWT (CookieJWTAuthentication) — Django sessions only back the
-# admin site, where a fixed (non-sliding) 15-min window is acceptable.
+# True would force a session write on every session-bearing request. API auth
+# is JWT; Django sessions only back the admin site, where a fixed
+# (non-sliding) 15-minute window is acceptable.
 SESSION_SAVE_EVERY_REQUEST = False
 
 
-# Email Configuration
 EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
 DEFAULT_FROM_EMAIL = 'noreply@eaglesneaglets.com'
 
 
-# Cache — Phase 26-01: a working default lives here so any environment or
-# management command that loads base settings without a per-env override still
-# has caching. local.py / production.py override 'default' with Redis.
+# A working default lives here so any environment without its own override
+# still has caching. local.py / production.py replace it with Redis.
 CACHES = {
     'default': {
         'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
@@ -242,18 +252,16 @@ CACHES = {
 }
 
 # Retention window for raw EngagementLog rows before the archival task purges
-# them (Phase 26-01). Dashboards read aggregates, not raw rows.
+# them. Dashboards read aggregates, not raw rows.
 ENGAGEMENT_LOG_RETENTION_DAYS = 90
 
 
-# Celery Configuration (for background tasks)
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 CELERY_TASK_ALWAYS_EAGER = False
 CELERY_TASK_EAGER_PROPAGATES = True
 CELERY_TASK_TIME_LIMIT = 300  # 5 minutes
 CELERY_TASK_SOFT_TIME_LIMIT = 240  # 4 minutes
 
-# Celery Beat — periodic tasks
 from celery.schedules import crontab
 # Unpaid store orders are cancelled and restocked after this long.
 STORE_UNPAID_ORDER_MINUTES = int(os.environ.get('STORE_UNPAID_ORDER_MINUTES', '120'))
@@ -264,22 +272,20 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'users.cleanup_expired_sessions',
         'schedule': crontab(hour=3, minute=0),
     },
-    # Return stock held by orders nobody paid for
     'expire-unpaid-orders': {
         'task': 'apps.store.tasks.expire_unpaid_orders',
         'schedule': crontab(minute='*/15'),
     },
-    # Settle donations whose Hubtel callback never arrived
     'settle-open-donations': {
         'task': 'apps.donations.tasks.settle_open_donations',
         'schedule': crontab(minute='*/10'),
     },
-    # C8: pg_dump backup — runs daily at 02:00 UTC, keeps last 7 files
+    # pg_dump backup: daily at 02:00 UTC, keeps the last 7 files
     'backup-database': {
         'task': 'users.backup_database',
         'schedule': crontab(hour=2, minute=0),
     },
-    # Phase 26-01: purge raw EngagementLog rows past retention, weekly Sun 03:00 UTC
+    # Purge raw EngagementLog rows past retention, weekly Sun 03:00 UTC
     'archive-engagement-logs': {
         'task': 'analytics.archive_engagement_logs',
         'schedule': crontab(hour=3, minute=0, day_of_week=0),
@@ -346,14 +352,11 @@ MENTOR_APPLICATION_REJECT_COOLDOWN_DAYS = int(
 )
 
 
-# File Upload Settings
 FILE_UPLOAD_MAX_MEMORY_SIZE = 5242880  # 5MB
 DATA_UPLOAD_MAX_MEMORY_SIZE = 5242880  # 5MB
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 1000
 
 
-# Logging Configuration
-# Logging Configuration
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
@@ -411,42 +414,22 @@ LOGGING = {
 }
 
 
-# =============================================================================
-# Paystack Payment Gateway (MM-20)
-# =============================================================================
-# Keys are read from environment variables. Never hardcode these values.
-# For local dev: add to Backend/eaglesneagletsbackend/.env
-# For production: add to Railway environment variables
-#
-# PAYSTACK_SECRET_KEY=sk_test_...
-# PAYSTACK_PUBLIC_KEY=pk_test_...
-# FRONTEND_URL=http://localhost:5173
+# Paystack keys come from environment variables. Never hardcode them.
 import os as _os
 PAYSTACK_SECRET_KEY = _os.environ.get("PAYSTACK_SECRET_KEY", "")
 PAYSTACK_PUBLIC_KEY = _os.environ.get("PAYSTACK_PUBLIC_KEY", "")
 FRONTEND_URL = _os.environ.get("FRONTEND_URL", "http://localhost:5173")
 
 
-# =============================================================================
-# Security Configuration
-# =============================================================================
-# Centralized security thresholds — configurable via environment variables
-# without code changes. All values have safe defaults.
-
 SECURITY = {
-    # Account lockout after N consecutive failed login attempts
     'MAX_FAILED_LOGIN_ATTEMPTS': int(os.environ.get('MAX_FAILED_LOGIN_ATTEMPTS', 5)),
 
-    # Duration (in minutes) for which an account stays locked after max failures
     'LOCKOUT_DURATION_MINUTES': int(os.environ.get('LOCKOUT_DURATION_MINUTES', 30)),
 
-    # Email verification token validity window (in hours)
     'EMAIL_VERIFICATION_EXPIRY_HOURS': int(os.environ.get('EMAIL_VERIFICATION_EXPIRY_HOURS', 24)),
 
-    # Password reset token validity window (in minutes)
     'PASSWORD_RESET_EXPIRY_MINUTES': int(os.environ.get('PASSWORD_RESET_EXPIRY_MINUTES', 15)),
 
-    # OAuth state nonce validity window (in seconds)
     'OAUTH_STATE_TIMEOUT_SECONDS': int(os.environ.get('OAUTH_STATE_TIMEOUT_SECONDS', 600)),
 }
 

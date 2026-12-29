@@ -22,7 +22,7 @@ from core.ws_throttle import RateLimitExceeded, TokenBucket
 APP = URLRouter(websocket_urlpatterns)
 
 
-# ── Unit: the bucket itself ────────────────────────────────────────────────
+# Unit: the bucket itself
 
 def test_bucket_allows_a_burst_up_to_capacity():
     b = TokenBucket(capacity=5, rate=1)
@@ -64,8 +64,6 @@ def test_allows_is_a_non_raising_variant():
     assert b.allows() is True
     assert b.allows() is False
 
-
-# ── Integration: the consumer enforces it ──────────────────────────────────
 
 @sync_to_async
 def _make_conversation():

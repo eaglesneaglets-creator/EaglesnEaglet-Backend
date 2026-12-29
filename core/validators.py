@@ -67,13 +67,10 @@ def validate_phone_number(value):
     Accepts formats: +1234567890, 1234567890, +1 234 567 890, +1-234-567-890, etc.
     Supports 7-15 digits with optional country code (+) and separators (spaces, dashes, dots).
     """
-    # Remove common separators for digit counting
     cleaned = re.sub(r'[\s\-\.\(\)]', '', value)
 
-    # Remove leading + for digit counting
     digits_only = cleaned.lstrip('+')
 
-    # Check total digit count (international numbers: 7-15 digits)
     if not digits_only.isdigit():
         raise ValidationError(
             _('Phone number can only contain digits and separators (+, -, spaces, dots).'),
@@ -87,7 +84,6 @@ def validate_phone_number(value):
             code='invalid_phone',
         )
 
-    # Validate the format pattern
     pattern = r'^\+?[0-9]{1,4}[-.\s]?(\(?\d{1,4}\)?[-.\s]?)?[\d\s.\-]{4,14}$'
     if not re.match(pattern, value):
         raise ValidationError(
@@ -113,14 +109,12 @@ def validate_safe_filename(value):
     Validates that a filename is safe.
     Prevents path traversal attacks.
     """
-    # Check for path traversal
     if '..' in value or '/' in value or '\\' in value:
         raise ValidationError(
             _('Invalid filename.'),
             code='invalid_filename',
         )
 
-    # Check for dangerous extensions
     dangerous_extensions = ['.exe', '.bat', '.cmd', '.sh', '.php', '.py', '.js']
     if any(value.lower().endswith(ext) for ext in dangerous_extensions):
         raise ValidationError(
@@ -137,7 +131,6 @@ def sanitize_input(value):
     if not isinstance(value, str):
         return value
 
-    # Remove null bytes
     value = value.replace('\x00', '')
 
     # Remove control characters except newlines and tabs

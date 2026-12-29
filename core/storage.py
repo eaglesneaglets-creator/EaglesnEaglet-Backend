@@ -16,12 +16,12 @@ from django.conf import settings
 from rest_framework.exceptions import ValidationError as DRFValidationError
 
 from . import object_storage
+from .db import release_shared_connection
 
 #: Kept under its historical name; it now routes to the S3 bucket when one is
 #: configured. ``upload_media`` is the neutral alias for new code.
 
 
-# Folder map – mirrors CLOUDINARY_FOLDERS in settings
 FOLDER_MAP = {
     'profile_pictures': 'eaglesneaglets/images/profile_pictures',
     'government_ids': 'eaglesneaglets/documents/government_ids',
@@ -33,7 +33,6 @@ FOLDER_MAP = {
     'misc': 'eaglesneaglets/misc',
 }
 
-# Image preset configs for different use cases
 IMAGE_PRESETS = {
     'thumbnail': {'width': 150, 'height': 150, 'crop': 'fill', 'gravity': 'face'},
     'avatar': {'width': 200, 'height': 200, 'crop': 'fill', 'gravity': 'face'},
@@ -51,10 +50,9 @@ def get_folder(file_type: str) -> str:
     return folders.get(file_type, folders.get('misc', 'eaglesneaglets/misc'))
 
 
-# ─── Validated upload contexts (audit P1 #9) ────────────────────────────────
 # Each "context" maps to an explicit allow-list of MIME types and a size
-# ceiling. Callers MUST pass a context name; the generic `upload_to_cloudinary`
-# stays for backward compat but new code should go through `upload_validated`.
+# ceiling. New code should go through `upload_validated`, not the generic
+# `upload_to_cloudinary`.
 
 UPLOAD_CONTEXTS = {
     'content_thumbnail': {
@@ -69,6 +67,17 @@ UPLOAD_CONTEXTS = {
         'max_bytes': 500 * 1024 * 1024,   # 500 MB — videos
         'allowed_mime': {
             'video/mp4', 'video/quicktime', 'video/webm', 'video/x-matroska',
+            'application/pdf',
+            'application/msword',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'application/vnd.ms-powerpoint',
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        },
+    },
+    'content_document': {
+        'folder': 'misc',
+        'max_bytes': 50 * 1024 * 1024,
+        'allowed_mime': {
             'application/pdf',
             'application/msword',
             'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -172,7 +181,12 @@ def _matches_declared_file_type(file, mime: str) -> bool:
         'video/mp4': lambda h: len(h) >= 12 and h[4:8] == b'ftyp',
         'video/quicktime': lambda h: len(h) >= 12 and h[4:8] == b'ftyp',
         'video/webm': lambda h: h.startswith(b'\x1aE\xdf\xa3'),
+        'video/x-matroska': lambda h: h.startswith(b'\x1aE\xdf\xa3'),
         'application/msword': lambda h: h.startswith(b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'),
+        'application/vnd.ms-powerpoint': lambda h: h.startswith(b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'),
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation': (
+            lambda h: h.startswith(b'PK\x03\x04')
+        ),
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document': (
             lambda h: h.startswith(b'PK\x03\x04')
         ),
@@ -212,7 +226,7 @@ def upload_validated(file, *, context: str, **kwargs):
             ),
         })
 
-    if context == 'nest_media' and not _matches_declared_file_type(file, mime):
+    if context in ('nest_media', 'content_item', 'content_document') and not _matches_declared_file_type(file, mime):
         raise DRFValidationError({
             'file': 'File contents do not match the declared file type.',
         })
@@ -237,6 +251,7 @@ def upload_to_cloudinary(file, file_type: str, **kwargs):
     maps to the bucket's private/ prefix.
     """
     folder = get_folder(file_type)
+    release_shared_connection()
 
     if object_storage.is_enabled():
         try:
@@ -252,7 +267,6 @@ def upload_to_cloudinary(file, file_type: str, **kwargs):
                 detail={"file": "Upload service is unreachable right now. Please try again in a moment."}
             ) from exc
 
-    # Determine resource type based on file_type or extension
     resource_type = 'auto'
     filename = str(file).lower()
     
@@ -279,7 +293,6 @@ def upload_to_cloudinary(file, file_type: str, **kwargs):
         'timeout': 30,
     }
 
-    # Apply image-specific optimizations on upload
     if resource_type == 'image':
         upload_options.update({
             'quality': 'auto',          # Automatic quality optimization
@@ -323,12 +336,10 @@ def upload_to_cloudinary(file, file_type: str, **kwargs):
         'raw': result,
     }
 
-    # Generate optimized URLs for images
     if resource_type == 'image' and public_id:
         response['optimized_url'] = get_optimized_url(public_id)
         response['thumbnail_url'] = get_optimized_url(public_id, preset='thumbnail')
 
-    # Manual thumbnail upload support
     thumbnail = kwargs.get('thumbnail')
     if thumbnail:
         thumb_result = upload_to_cloudinary(thumbnail, file_type='content_images')

@@ -71,7 +71,6 @@ class TestAccessStatusPayload:
         assert access["has_active_program"] is False
         assert access["active_program"] is None
         assert access["pending_program_request"] is None
-        # Plan 14.5-01 added 'leaderboard' to the locked set.
         assert set(access["locked_features"]) == {"assignments", "messages", "resources", "leaderboard"}
 
     def test_eaglet_with_pending_request_shows_pending_block_and_still_locked(
@@ -125,7 +124,6 @@ class TestAccessStatusPayload:
         e = EnrollmentService.apply(mentee=eaglet, nest=nest)
         EnrollmentService.approve(enrollment_id=e.id, reviewer=eagle)
         access = EnrollmentService.access_status_for(eaglet)
-        # Use DRF's JSON encoder to handle datetime/UUID
         from rest_framework.utils.encoders import JSONEncoder
         json.dumps(access, cls=JSONEncoder)  # no raise
 

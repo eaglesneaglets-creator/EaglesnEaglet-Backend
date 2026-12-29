@@ -1,7 +1,5 @@
 """
 Mentor Availability Schedule Views
-
-Auto-extracted from monolithic views.py during Phase 11.5-04 split.
 """
 
 import logging
@@ -58,9 +56,3 @@ class PublicMentorAvailabilityView(APIView):
         slots = MentorAvailability.objects.filter(mentor_id=user_id, is_active=True)
         serializer = MentorAvailabilitySerializer(slots, many=True)
         return Response({'success': True, 'data': serializer.data})
-
-
-# =============================================================================
-# Account Settings (Phase 11-02)
-# =============================================================================
-

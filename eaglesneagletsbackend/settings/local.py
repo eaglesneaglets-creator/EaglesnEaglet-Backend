@@ -11,10 +11,8 @@ from .base import *
 from decouple import config, Csv
 import cloudinary
 
-# SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = config('SECRET_KEY')  # No default — .env MUST define this
 
-# SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
 # This file can be imported before production.py or test.py, and they share the
@@ -26,10 +24,8 @@ SPECTACULAR_SETTINGS = {**SPECTACULAR_SETTINGS, 'SERVE_PERMISSIONS': ['rest_fram
 
 ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='localhost,127.0.0.1,0.0.0.0,backend', cast=Csv())
 
-# Frontend URL for email links
 FRONTEND_URL = config('FRONTEND_URL', default='http://localhost:5173')
 
-# Hubtel Mobile Money — read via decouple so .env values are picked up
 HUBTEL_API_KEY = config('HUBTEL_API_KEY', default='')
 HUBTEL_API_SECRET = config('HUBTEL_API_SECRET', default='')
 HUBTEL_MERCHANT_ID = config('HUBTEL_MERCHANT_ID', default='')
@@ -40,15 +36,12 @@ HUBTEL_SMS_CLIENT_ID = config('HUBTEL_SMS_CLIENT_ID', default='')
 HUBTEL_SMS_CLIENT_SECRET = config('HUBTEL_SMS_CLIENT_SECRET', default='')
 HUBTEL_SMS_SENDER_ID = config('HUBTEL_SMS_SENDER_ID', default='EaglesNest')
 
-# Paystack — read via decouple so .env values are picked up
 PAYSTACK_SECRET_KEY = config('PAYSTACK_SECRET_KEY', default='')
 PAYSTACK_PUBLIC_KEY = config('PAYSTACK_PUBLIC_KEY', default='')
 
-# Support email
 SUPPORT_EMAIL = config('SUPPORT_EMAIL', default='support@eaglesneaglets.com')
 
 
-# Database - PostgreSQL for development (mirrors production)
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.postgresql',
@@ -83,7 +76,6 @@ CACHES = {
 }
 
 
-# Channel Layers for WebSocket
 CHANNEL_LAYERS = {
     'default': {
         'BACKEND': 'channels_redis.core.RedisChannelLayer',
@@ -110,7 +102,6 @@ EMAIL_HOST = config('EMAIL_HOST', default='')
 EMAIL_HOST_USER = config('EMAIL_HOST_USER', default='')
 EMAIL_HOST_PASSWORD = config('EMAIL_HOST_PASSWORD', default='')
 
-# Only use SMTP if we have real credentials (not placeholder values)
 _has_real_credentials = (
     EMAIL_HOST and
     EMAIL_HOST_USER and
@@ -128,11 +119,9 @@ if _has_real_credentials:
     EMAIL_TIMEOUT = config('EMAIL_TIMEOUT', default=30, cast=int)
     # Use the actual Gmail address as sender (Gmail requires this)
     DEFAULT_FROM_EMAIL = config('DEFAULT_FROM_EMAIL', default=EMAIL_HOST_USER)
-    # For display name, you can use: "Eagles & Eaglets <email>"
     if DEFAULT_FROM_EMAIL and '@' in DEFAULT_FROM_EMAIL and 'Eagles' not in DEFAULT_FROM_EMAIL:
         DEFAULT_FROM_EMAIL = f'Eagles & Eaglets <{EMAIL_HOST_USER}>'
 else:
-    # Fall back to console for development without valid email config
     EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
     DEFAULT_FROM_EMAIL = 'noreply@eaglesneaglets.com'
     if EMAIL_HOST:
@@ -144,56 +133,44 @@ else:
         )
 
 
-# Celery - Run tasks synchronously in development
 CELERY_BROKER_URL = config('REDIS_URL', default='redis://localhost:6379/0')
 CELERY_RESULT_BACKEND = config('REDIS_URL', default='redis://localhost:6379/0')
-CELERY_TASK_ALWAYS_EAGER = True  # Run tasks synchronously
+CELERY_TASK_ALWAYS_EAGER = True
 
 
-# Debug Toolbar (optional)
 if DEBUG:
     INSTALLED_APPS += ['debug_toolbar']
     MIDDLEWARE.insert(0, 'debug_toolbar.middleware.DebugToolbarMiddleware')
     INTERNAL_IPS = ['127.0.0.1']
 
 
-# Simplified logging for development
 LOGGING['handlers']['console']['level'] = 'DEBUG'
 LOGGING['root']['level'] = 'DEBUG'
 
 
-# Disable throttling in development
 REST_FRAMEWORK['DEFAULT_THROTTLE_CLASSES'] = []
 
 
-# Allow browsable API in development
 REST_FRAMEWORK['DEFAULT_RENDERER_CLASSES'] = [
     'rest_framework.renderers.JSONRenderer',
     'rest_framework.renderers.BrowsableAPIRenderer',
 ]
 
 
-# Longer token lifetime for development convenience
 SIMPLE_JWT['ACCESS_TOKEN_LIFETIME'] = timedelta(hours=1)
 SIMPLE_JWT['REFRESH_TOKEN_LIFETIME'] = timedelta(days=30)
 
 
-# Security settings relaxed for development
 SECURE_SSL_REDIRECT = False
 SESSION_COOKIE_SECURE = False
 CSRF_COOKIE_SECURE = False
 
 
-# Google OAuth 2.0 Settings
 GOOGLE_OAUTH2_CLIENT_ID = config('GOOGLE_OAUTH2_CLIENT_ID', default='')
 GOOGLE_OAUTH2_CLIENT_SECRET = config('GOOGLE_OAUTH2_CLIENT_SECRET', default='')
 GOOGLE_OAUTH2_REDIRECT_URI = config('GOOGLE_OAUTH2_REDIRECT_URI', default='http://localhost:5173/auth/google/callback')
 
 
-# =============================================================================
-# Cloudinary Configuration (Media Storage)
-# =============================================================================
-# Separate folders per file type to keep everything organized
 CLOUDINARY_STORAGE = {
     'CLOUD_NAME': config('CLOUDINARY_CLOUD_NAME', default=''),
     'API_KEY': config('CLOUDINARY_API_KEY', default=''),
@@ -216,7 +193,6 @@ CLOUDINARY_OPTIMIZATION = {
     'flags': 'progressive',
 }
 
-# Use Cloudinary as default file storage for media files (Django 5.2+ STORAGES dict)
 STORAGES = {
     "default": {
         "BACKEND": "cloudinary_storage.storage.MediaCloudinaryStorage",
@@ -226,7 +202,6 @@ STORAGES = {
     },
 }
 
-# Cloudinary folder mapping (used by upload helpers)
 CLOUDINARY_FOLDERS = {
     'profile_pictures': 'eaglesneaglets/images/profile_pictures',
     'government_ids': 'eaglesneaglets/documents/government_ids',

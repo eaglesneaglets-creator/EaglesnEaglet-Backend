@@ -1,7 +1,5 @@
 """
 Admin Views — KYC review, dashboard stats, user management
-
-Auto-extracted from monolithic views.py during Phase 11.5-04 split.
 """
 
 import logging
@@ -55,11 +53,8 @@ class AdminKYCListView(APIView):
         page = int(request.GET.get('page', 1))
         per_page = min(int(request.GET.get('per_page', 20)), 100)
 
-        # Build results based on role filter
-        mentor_applications = []
-        mentee_applications = []
+        querysets = {}
 
-        # Query mentors if needed
         if role_filter in ['mentor', 'all']:
             mentor_qs = MentorKYC.objects.select_related('user').all()
 
@@ -76,9 +71,8 @@ class AdminKYCListView(APIView):
                     Q(user__last_name__icontains=search)
                 )
 
-            mentor_applications = list(mentor_qs)
+            querysets['mentor'] = mentor_qs
 
-        # Query mentees if needed
         if role_filter in ['mentee', 'all']:
             mentee_qs = MenteeKYC.objects.select_related('user').all()
 
@@ -95,39 +89,43 @@ class AdminKYCListView(APIView):
                     Q(user__last_name__icontains=search)
                 )
 
-            mentee_applications = list(mentee_qs)
+            querysets['mentee'] = mentee_qs
 
-        # Serialize applications with role tag
-        all_applications = []
-
-        for kyc in mentor_applications:
-            data = MentorKYCListSerializer(kyc).data
-            data['role'] = 'mentor'
-            data['role_display'] = 'Eagle (Mentor)'
-            all_applications.append(data)
-
-        for kyc in mentee_applications:
-            data = MenteeKYCListSerializer(kyc).data
-            data['role'] = 'mentee'
-            data['role_display'] = 'Eaglet (Mentee)'
-            all_applications.append(data)
-
-        # Sort combined list
+        # Order the two lists together using only ids and dates, then load and
+        # serialize just the requested page.
         reverse = ordering.startswith('-')
         sort_field = ordering.lstrip('-')
-        if sort_field in ['submitted_at', 'created_at']:
-            all_applications.sort(
-                key=lambda x: x.get(sort_field) or '',
-                reverse=reverse
-            )
+        if sort_field not in ('submitted_at', 'created_at'):
+            sort_field, reverse = 'submitted_at', True
 
-        # Pagination
-        total = len(all_applications)
+        entries = [
+            (sort_value, role, pk)
+            for role, queryset in querysets.items()
+            for pk, sort_value in queryset.order_by('-created_at').values_list('pk', sort_field)
+        ]
+        # Drafts have no submission date and count as the oldest.
+        entries.sort(key=lambda entry: (entry[0] is not None, entry[0] or 0), reverse=reverse)
+
+        total = len(entries)
         start = (page - 1) * per_page
-        end = start + per_page
-        paginated = all_applications[start:end]
+        page_entries = entries[start:start + per_page]
 
-        # Get summary counts using aggregate (2 queries instead of 14)
+        serializer_classes = {
+            'mentor': (MentorKYCListSerializer, 'Eagle (Mentor)'),
+            'mentee': (MenteeKYCListSerializer, 'Eaglet (Mentee)'),
+        }
+        loaded = {
+            role: queryset.in_bulk([pk for _, entry_role, pk in page_entries if entry_role == role])
+            for role, queryset in querysets.items()
+        }
+        paginated = []
+        for _, role, pk in page_entries:
+            kyc = loaded[role].get(pk)
+            if kyc is None:  # deleted in between
+                continue
+            serializer_class, role_display = serializer_classes[role]
+            paginated.append({**serializer_class(kyc).data, 'role': role, 'role_display': role_display})
+
         def _get_status_counts(model):
             """Single-query aggregation for all status counts."""
             return model.objects.aggregate(
@@ -271,7 +269,6 @@ class AdminKYCStartReviewView(APIView):
                     }
                 }, status=status.HTTP_404_NOT_FOUND)
 
-        # Only transition from 'submitted' status
         if kyc.status != 'submitted':
             return Response({
                 'success': False,
@@ -351,7 +348,6 @@ class AdminKYCApproveView(APIView):
             role_display = 'Eagle (Mentor)'
             feature_access = 'mentor features'
 
-        # Check if can be approved
         if kyc.status not in ['submitted', 'under_review']:
             return Response({
                 'success': False,
@@ -365,20 +361,16 @@ class AdminKYCApproveView(APIView):
         serializer = KYCApprovalSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        # Save review notes if provided
         review_notes = serializer.validated_data.get('review_notes', '')
         if review_notes:
             kyc.review_notes = review_notes
 
-        # Approve the application
         kyc.approve(request.user)
 
-        # Auto-create a Nest for mentors if they are approved
         if role == 'mentor':
             try:
                 from apps.nests.services import NestService
                 from apps.nests.models import Nest
-                # Check if mentor already has a nest
                 if not Nest.objects.filter(eagle=kyc.user).exists():
                     nest_name = f"{kyc.user.first_name}'s Nest" if kyc.user.first_name else f"Eagle {kyc.user.id}'s Nest"
                     industry_focus = kyc.current_occupation if getattr(kyc, 'current_occupation', None) else "General"
@@ -397,7 +389,6 @@ class AdminKYCApproveView(APIView):
             except Exception as e:
                 logger.error(f"Failed to auto-create Nest for mentor {kyc.user.email}: {e}")
 
-        # Send approval notification email
         try:
             from ..tasks import send_profile_approved_email
             send_profile_approved_email.delay(str(kyc.user.id), role)
@@ -457,7 +448,6 @@ class AdminKYCRejectView(APIView):
                 }, status=status.HTTP_404_NOT_FOUND)
             serializer_class = MentorKYCDetailSerializer
 
-        # Check if can be rejected
         if kyc.status not in ['submitted', 'under_review']:
             return Response({
                 'success': False,
@@ -474,15 +464,12 @@ class AdminKYCRejectView(APIView):
         rejection_reason = serializer.validated_data['rejection_reason']
         review_notes = serializer.validated_data.get('review_notes', '')
 
-        # Reject the application
         kyc.reject(request.user, rejection_reason)
 
-        # Save internal review notes if provided
         if review_notes:
             kyc.review_notes = review_notes
             kyc.save(update_fields=['review_notes'])
 
-        # Send rejection notification email
         try:
             from ..tasks import send_profile_rejected_email
             send_profile_rejected_email.delay(str(kyc.user.id), role, rejection_reason)
@@ -540,7 +527,6 @@ class AdminKYCRequestChangesView(APIView):
                 }, status=status.HTTP_404_NOT_FOUND)
             serializer_class = MentorKYCDetailSerializer
 
-        # Check if changes can be requested
         if kyc.status not in ['submitted', 'under_review']:
             return Response({
                 'success': False,
@@ -556,10 +542,8 @@ class AdminKYCRequestChangesView(APIView):
 
         review_notes = serializer.validated_data['review_notes']
 
-        # Request changes
         kyc.request_changes(request.user, review_notes)
 
-        # Send notification email
         try:
             from ..tasks import send_profile_changes_requested_email
             send_profile_changes_requested_email.delay(str(kyc.user.id), role, review_notes)
@@ -622,7 +606,6 @@ class AdminKYCNotesView(APIView):
         timestamp = timezone.now().strftime('%Y-%m-%d %H:%M')
         author = request.user.full_name
 
-        # Append note with timestamp and author
         new_note = f"[{timestamp}] {author}: {note}"
 
         if kyc.review_notes:
@@ -650,20 +633,40 @@ class AdminDashboardStatsView(APIView):
 
     permission_classes = [IsAuthenticated, IsAdmin]
 
+    @staticmethod
+    def _registrations(period):
+        """Sign-ups for each of the last 8 weeks (from Monday) or 6 months, empty ones included."""
+        from datetime import timedelta
+        from django.db.models import Count
+        from django.db.models.functions import TruncMonth, TruncWeek
+
+        today = timezone.localdate()
+        if period == 'monthly':
+            months = [divmod(today.year * 12 + today.month - 1 - back, 12) for back in range(5, -1, -1)]
+            starts = [today.replace(year=year, month=month + 1, day=1) for year, month in months]
+            start_of = TruncMonth('created_at')
+        else:
+            monday = today - timedelta(days=today.weekday())
+            starts = [monday - timedelta(weeks=back) for back in range(7, -1, -1)]
+            start_of = TruncWeek('created_at')
+
+        counts = {
+            row['start'].date(): row['count']
+            for row in User.objects.filter(created_at__date__gte=starts[0], deleted_at__isnull=True)
+            .annotate(start=start_of).values('start').annotate(count=Count('id')).order_by('start')
+        }
+        return [{'date': start.isoformat(), 'count': counts.get(start, 0)} for start in starts]
+
     def get(self, request):
         from django.db.models import Count
-        from django.db.models.functions import TruncDate, TruncWeek
-        from datetime import timedelta
 
-        period = request.query_params.get('period', 'weekly')
+        period = 'monthly' if request.query_params.get('period') == 'monthly' else 'weekly'
 
-        # User stats
         total_users = User.objects.filter(deleted_at__isnull=True).count()
         total_eagles = User.objects.filter(role='eagle', deleted_at__isnull=True).count()
         total_eaglets = User.objects.filter(role='eaglet', deleted_at__isnull=True).count()
         suspended_users = User.objects.filter(status='suspended', deleted_at__isnull=True).count()
 
-        # Mentor KYC stats
         mentor_kyc_stats = MentorKYC.objects.aggregate(
             total=Count('id'),
             pending=Count('id', filter=models.Q(status__in=['submitted', 'under_review'])),
@@ -672,7 +675,6 @@ class AdminDashboardStatsView(APIView):
             requires_changes=Count('id', filter=models.Q(status='requires_changes')),
         )
 
-        # Mentee KYC stats
         mentee_kyc_stats = MenteeKYC.objects.aggregate(
             total=Count('id'),
             pending=Count('id', filter=models.Q(status__in=['submitted', 'under_review'])),
@@ -681,44 +683,12 @@ class AdminDashboardStatsView(APIView):
             requires_changes=Count('id', filter=models.Q(status='requires_changes')),
         )
 
-        # Combined pending KYC
         total_pending_kyc = (mentor_kyc_stats['pending'] or 0) + (mentee_kyc_stats['pending'] or 0)
 
-        # Registration chart data based on period
-        if period == 'monthly':
-            # Last 30 days — aggregated by week (4 data points)
-            month_ago = timezone.now() - timedelta(days=28)
-            recent_registrations = list(
-                User.objects.filter(
-                    created_at__gte=month_ago,
-                    deleted_at__isnull=True
-                ).annotate(
-                    week=TruncWeek('created_at')
-                ).values('week').annotate(
-                    count=Count('id')
-                ).order_by('week')
-            )
-            # Convert week dates to ISO strings for JSON serialization
-            for entry in recent_registrations:
-                entry['date'] = entry.pop('week').isoformat()[:10]
-        else:
-            # Last 7 days — daily granularity
-            week_ago = timezone.now() - timedelta(days=7)
-            recent_registrations = list(
-                User.objects.filter(
-                    created_at__gte=week_ago,
-                    deleted_at__isnull=True
-                ).annotate(
-                    date=TruncDate('created_at')
-                ).values('date').annotate(
-                    count=Count('id')
-                ).order_by('date')
-            )
+        recent_registrations = self._registrations(period)
 
-        # Recent activity (last 10 events from various sources)
         recent_activity = []
 
-        # Recent user registrations
         new_users = User.objects.filter(
             deleted_at__isnull=True
         ).order_by('-created_at')[:5]
@@ -732,7 +702,6 @@ class AdminDashboardStatsView(APIView):
                 'timestamp': u.created_at.isoformat(),
             })
 
-        # Recent KYC submissions (mentors)
         recent_mentor_kyc = MentorKYC.objects.filter(
             submitted_at__isnull=False
         ).select_related('user').order_by('-submitted_at')[:3]
@@ -746,7 +715,6 @@ class AdminDashboardStatsView(APIView):
                 'timestamp': kyc.submitted_at.isoformat(),
             })
 
-        # Recent KYC submissions (mentees)
         recent_mentee_kyc = MenteeKYC.objects.filter(
             submitted_at__isnull=False
         ).select_related('user').order_by('-submitted_at')[:3]
@@ -760,7 +728,6 @@ class AdminDashboardStatsView(APIView):
                 'timestamp': kyc.submitted_at.isoformat(),
             })
 
-        # Recent suspensions
         suspended = User.objects.filter(
             status='suspended',
             suspended_at__isnull=False
@@ -775,7 +742,6 @@ class AdminDashboardStatsView(APIView):
                 'timestamp': u.suspended_at.isoformat(),
             })
 
-        # Sort all activity by timestamp (most recent first)
         recent_activity.sort(key=lambda x: x['timestamp'], reverse=True)
         recent_activity = recent_activity[:10]
 
@@ -814,8 +780,11 @@ class AdminUserListView(APIView):
     permission_classes = [IsAuthenticated, IsAdmin]
 
     def get(self, request):
-        from django.db.models import Q, Count, Sum, Value
+        from django.db.models import Q, Count, OuterRef, Subquery, Sum, Value
         from django.db.models.functions import Coalesce
+        from apps.content.models import AssignmentSubmission, ContentModule, ContentProgress
+        from apps.nests.models import Nest, NestMembership
+        from apps.points.models import PointTransaction
         from ..serializers import AdminUserSerializer
 
         role_filter = request.GET.get('role', 'all')
@@ -825,40 +794,39 @@ class AdminUserListView(APIView):
         page = max(1, int(request.GET.get('page', 1)))
         per_page = min(max(1, int(request.GET.get('per_page', 20))), 100)
 
-        # `select_related` on the KYC rows is load-bearing, not decorative:
-        # the serializer exposes `User.avatar_url`, whose fallback chain reaches
-        # for `mentor_kyc`/`mentee_kyc` (Phase 32-01). Without this, serializing
-        # a page of N users issued N extra queries — measured at 63 queries for a
-        # 20-row page, and this view allows per_page up to 100.
-        # Mirrors apps/nests/views.py:107, which already selects `eagle__mentor_kyc`.
-        # Deleted accounts are soft-deleted (deleted_at set, PII anonymized to
-        # deleted_<uuid>@deleted.invalid) so historical records that reference
-        # them stay intact. They must NOT appear in user management: the stats
-        # cards above already exclude them, so without this the table showed a
-        # ghost row and a count that disagreed with the cards.
+        # `select_related` on the KYC rows is needed: User.avatar_url falls back to
+        # `mentor_kyc`/`mentee_kyc`, so without it a page of N users runs N extra
+        # queries.
+        #
+        # Deleted accounts are only anonymized (deleted_at set), so they must be
+        # excluded here or the table would disagree with the stats cards.
         qs = User.objects.filter(deleted_at__isnull=True).select_related(
             'mentor_kyc', 'mentee_kyc'
         )
 
-        # Annotate with activity metrics
+        # Each metric is its own subquery. Joining all six tables in one query
+        # multiplies their rows together: it took 24 s with 2,000 members, and
+        # counted every point once per progress row and submission.
+        def per_user(queryset, user_field, value):
+            totals = (
+                queryset.filter(**{user_field: OuterRef('pk')})
+                .order_by().values(user_field).annotate(value=value).values('value')
+            )
+            return Coalesce(Subquery(totals), Value(0))
+
         qs = qs.annotate(
-            total_points=Coalesce(Sum('point_transactions__points'), Value(0)),
-            nests_count=Count('owned_nests', distinct=True),
-            eaglets_count=Count(
-                'owned_nests__memberships',
-                filter=Q(owned_nests__memberships__status='active'),
-                distinct=True,
+            total_points=per_user(PointTransaction.objects, 'user', Sum('points')),
+            nests_count=per_user(Nest.all_objects, 'eagle', Count('pk')),
+            eaglets_count=per_user(
+                NestMembership.objects.filter(status='active'), 'nest__eagle', Count('pk'),
             ),
-            content_created=Count('created_modules', distinct=True),
-            content_completed=Count(
-                'content_progress',
-                filter=Q(content_progress__status='completed'),
-                distinct=True,
+            content_created=per_user(ContentModule.all_objects, 'created_by', Count('pk')),
+            content_completed=per_user(
+                ContentProgress.objects.filter(status='completed'), 'user', Count('pk'),
             ),
-            assignments_completed=Count(
-                'assignment_submissions',
-                filter=Q(assignment_submissions__status__in=['submitted', 'graded']),
-                distinct=True,
+            assignments_completed=per_user(
+                AssignmentSubmission.objects.filter(status__in=['submitted', 'graded']),
+                'user', Count('pk'),
             ),
         )
 
@@ -875,7 +843,6 @@ class AdminUserListView(APIView):
                 Q(last_name__icontains=search)
             )
 
-        # Validate and apply ordering
         allowed_ordering = {'created_at', '-created_at', 'first_name', '-first_name', 'email', '-email', 'last_login', '-last_login'}
         if ordering not in allowed_ordering:
             ordering = '-created_at'
@@ -936,7 +903,6 @@ class AdminSuspendUserView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Can't suspend already suspended users
         if user.status == 'suspended':
             return Response({
                 'success': False,
@@ -947,7 +913,6 @@ class AdminSuspendUserView(APIView):
                 }
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # Validate reason
         reason = request.data.get('reason', '').strip()
         if not reason or len(reason) < 10:
             return Response({

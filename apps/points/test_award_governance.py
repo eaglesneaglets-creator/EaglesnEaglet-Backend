@@ -71,10 +71,6 @@ def _award(mentor, mentee, points, nest, description="Great work on the assignme
     )
 
 
-# ---------------------------------------------------------------------------
-# AC-1: per-award ceiling
-# ---------------------------------------------------------------------------
-
 def test_award_at_exactly_the_ceiling_succeeds(policy, mentor, mentee, nest):
     txn = _award(mentor, mentee, 25, nest)
     assert txn.points == 25
@@ -98,10 +94,6 @@ def test_raising_the_policy_takes_effect_without_a_code_change(policy, mentor, m
     txn = _award(mentor, mentee, 50, nest)
     assert txn.points == 50
 
-
-# ---------------------------------------------------------------------------
-# AC-2: daily per-mentor budget
-# ---------------------------------------------------------------------------
 
 def test_daily_budget_blocks_when_exceeded(policy, mentor, mentee, nest):
     # 10 × 25 = 250 → budget exactly exhausted
@@ -133,10 +125,6 @@ def test_yesterdays_awards_do_not_count_toward_today(policy, mentor, mentee, nes
     assert _award(mentor, mentee, 25, nest).points == 25
 
 
-# ---------------------------------------------------------------------------
-# AC-3: admins bypass both limits
-# ---------------------------------------------------------------------------
-
 def test_admin_bypasses_ceiling_and_daily_budget(policy, user_factory, mentee, nest):
     admin = user_factory(email="admin31@test.com", role="admin",
                          is_staff=True, is_superuser=True)
@@ -155,7 +143,6 @@ def test_admin_awards_do_not_consume_a_mentors_budget(policy, user_factory, ment
         eagle=admin, eaglet=mentee, points=500,
         description="Admin bulk correction", nest=nest,
     )
-    # The mentor's own budget is untouched.
     assert PointService._manual_points_awarded_today(mentor) == 0
     assert _award(mentor, mentee, 25, nest).points == 25
 
@@ -166,10 +153,6 @@ def test_disabling_enforcement_lifts_limits(policy, mentor, mentee, nest):
     txn = _award(mentor, mentee, 900, nest)
     assert txn.points == 900
 
-
-# ---------------------------------------------------------------------------
-# AC-4: budget endpoint
-# ---------------------------------------------------------------------------
 
 def test_budget_endpoint_reports_remaining(policy, api_client, mentor, mentee, nest):
     _award(mentor, mentee, 25, nest)
@@ -184,10 +167,6 @@ def test_budget_endpoint_reports_remaining(policy, api_client, mentor, mentee, n
     assert data["remaining"] == 200
     assert data["is_enforced"] is True
 
-
-# ---------------------------------------------------------------------------
-# AC-5: superadmin-only policy CRUD
-# ---------------------------------------------------------------------------
 
 def test_superadmin_can_read_and_update_policy(policy, api_client, user_factory):
     su = user_factory(email="su31@test.com", role="admin",
@@ -219,12 +198,7 @@ def test_scoped_admin_cannot_change_policy(policy, api_client, user_factory):
     assert resp.status_code == 403
 
 
-# ---------------------------------------------------------------------------
-# AC-6: audit command reports without writing
-# ---------------------------------------------------------------------------
-
 def test_audit_command_reports_and_never_writes(policy, mentor, mentee, nest):
-    # Create an over-ceiling award while enforcement is off, to simulate history.
     policy.is_enforced = False
     policy.save()
     _award(mentor, mentee, 900, nest)
@@ -240,7 +214,6 @@ def test_audit_command_reports_and_never_writes(policy, mentor, mentee, nest):
 
     assert "above the 25-point ceiling" in output
     assert "daily budget" in output
-    # Ledger completely untouched.
     assert PointTransaction.objects.count() == before
     assert list(PointTransaction.objects.values_list("points", flat=True)) == before_points
 

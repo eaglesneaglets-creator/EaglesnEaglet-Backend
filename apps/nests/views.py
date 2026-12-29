@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ViewSet
 
+from apps.users.constants import with_photo
 from core.pagination import StandardResultsSetPagination
 from core.permissions import IsApprovedMember, IsEagleOrAdmin, IsNestMember, IsNestOwnerFromURL, IsSuperAdmin
 
@@ -87,7 +88,6 @@ class NestViewSet(ViewSet):
         else:
             nests = NestService.get_public_nests()
 
-        # Fix N+1: Annotate member_count and is_full
         nests = _annotate_nest_counts(nests).order_by("-created_at", "-id")
 
         paginator = StandardResultsSetPagination()
@@ -118,7 +118,7 @@ class NestViewSet(ViewSet):
         from .models import Nest
         try:
             nest = _annotate_nest_counts(
-                Nest.objects.select_related("eagle", "eagle__mentor_kyc")
+                Nest.objects.select_related(*with_photo("eagle"))
                 .prefetch_related("programs__objectives__rules")
             ).get(pk=pk)
         except Nest.DoesNotExist:
@@ -150,7 +150,6 @@ class NestViewSet(ViewSet):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        # SECURITY: Only the nest owner (eagle) may update it. Admins bypass this check.
         if request.user.role != 'admin' and nest.eagle_id != request.user.id:
             return Response(
                 {"success": False, "error": {"message": "Only the Nest owner can update it."}},
@@ -201,7 +200,6 @@ class NestViewSet(ViewSet):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        # Eagles can only see eaglets in their own nests; admins see all
         if request.user.role == "eagle" and nest.eagle != request.user:
             return Response(
                 {"success": False, "error": {"message": "You do not own this Nest."}},
@@ -212,7 +210,7 @@ class NestViewSet(ViewSet):
             NestMembership.objects
             .filter(nest=nest, status="active")
             .exclude(user=nest.eagle)
-            .select_related("user")
+            .select_related(*with_photo("user"))
         )
         data = [
             {
@@ -221,8 +219,6 @@ class NestViewSet(ViewSet):
                 "last_name": m.user.last_name,
                 "full_name": m.user.full_name,
                 "email": m.user.email,
-                # Phase 32-01: single fallback impl on the model (also covers the
-                # KYC photo, which this inline version missed).
                 "avatar_url": m.user.avatar_url,
             }
             for m in memberships
@@ -510,13 +506,6 @@ class UploadMediaView(APIView):
         )
 
 
-# ===========================================================================
-# Program admin viewsets (plan 14-01)
-#
-# Permission model: nest owner OR platform staff. Mentee-facing program
-# discovery + enrollment endpoints arrive in plan 14-02.
-# ===========================================================================
-
 from django.utils import timezone
 from rest_framework.viewsets import ModelViewSet
 
@@ -555,7 +544,6 @@ class ProgramViewSet(ModelViewSet):
         qs = super().get_queryset()
         if not self.request.user.is_staff:
             qs = qs.filter(nest__eagle=self.request.user)
-        # Plan 14.5-01: honor ?nest=<uuid> filter for FE single-program lookups.
         nest_param = self.request.query_params.get("nest")
         if nest_param:
             import uuid as _uuid
@@ -571,7 +559,6 @@ class ProgramViewSet(ModelViewSet):
         if nest is not None and not self.request.user.is_staff and nest.eagle_id != self.request.user.id:
             from rest_framework.exceptions import PermissionDenied
             raise PermissionDenied("You can only create programs for nests you own.")
-        # Plan 14.5-01: enforce single-active-per-nest invariant at write time.
         new_status = serializer.validated_data.get("status", "draft")
         if new_status == Program.Status.ACTIVE and nest is not None:
             existing = Program.objects.filter(nest=nest, status=Program.Status.ACTIVE).exists()
@@ -636,10 +623,6 @@ class ProgramObjectiveRuleViewSet(ModelViewSet):
             raise PermissionDenied("Cannot add rules to an objective you do not own.")
         serializer.save(objective=objective)
 
-
-# ===========================================================================
-# Program enrollment views (plan 14-02)
-# ===========================================================================
 
 from rest_framework.exceptions import PermissionDenied as DRFPermissionDenied
 
@@ -724,7 +707,7 @@ class ProgramEnrollmentViewSet(ViewSet):
     def _get_obj(self, pk):
         return (
             ProgramEnrollment.objects
-            .select_related("program__nest", "mentee")
+            .select_related("program__nest", *with_photo("mentee"))
             .get(pk=pk)
         )
 
@@ -738,7 +721,7 @@ class ProgramEnrollmentViewSet(ViewSet):
 
         qs = (
             ProgramEnrollment.objects
-            .select_related("program__nest", "mentee")
+            .select_related("program__nest", *with_photo("mentee"))
             .order_by("-requested_at")
         )
         if not request.user.is_staff:
@@ -764,7 +747,6 @@ class ProgramEnrollmentViewSet(ViewSet):
                 {"success": False, "error": {"message": "Enrollment not found."}},
                 status=status.HTTP_404_NOT_FOUND,
             )
-        # Object permission check
         if not IsEnrollmentParticipant().has_object_permission(request, self, enrollment):
             return Response(
                 {"success": False, "error": {"message": "Forbidden."}},
@@ -811,7 +793,6 @@ class ProgramEnrollmentViewSet(ViewSet):
                 {"success": False, "error": {"message": "Enrollment not found."}},
                 status=status.HTTP_404_NOT_FOUND,
             )
-        # Mentor or staff only
         if not request.user.is_staff and enrollment.program.nest.eagle_id != request.user.id:
             return Response(
                 {"success": False, "error": {"message": "Forbidden."}},

@@ -32,10 +32,6 @@ class StoreService:
         """Check admin status consistently with IsAdmin permission class."""
         return bool(getattr(user, "is_admin", False))
 
-    # ------------------------------------------------------------------
-    # Categories
-    # ------------------------------------------------------------------
-
     @staticmethod
     def list_active_categories():
         return Category.objects.filter(is_active=True)
@@ -71,10 +67,6 @@ class StoreService:
             setattr(category, field, value)
         category.save()
         return category
-
-    # ------------------------------------------------------------------
-    # Products
-    # ------------------------------------------------------------------
 
     @staticmethod
     def get_published_products(category_slug: str = None, search: str = None):
@@ -127,7 +119,6 @@ class StoreService:
             status=data.get("status", Product.Status.DRAFT),
             created_by=user,
         )
-        # Handle primary image URL if provided
         image_url = data.get("image_url")
         if image_url:
             ProductImage.objects.create(
@@ -190,7 +181,6 @@ class StoreService:
         if "price" in data:
             product.price = Decimal(str(data["price"]))
         product.save()
-        # Update primary image if new URL provided
         image_url = data.get("image_url")
         if image_url:
             ProductImage.objects.filter(product=product, is_primary=True).delete()
@@ -214,10 +204,6 @@ class StoreService:
         product.status = Product.Status.ARCHIVED
         product.save(update_fields=["status"])
         logger.info("Product archived: %s by %s", product.name, user.email)
-
-    # ------------------------------------------------------------------
-    # Cart
-    # ------------------------------------------------------------------
 
     @staticmethod
     def get_or_create_cart(user) -> Cart:
@@ -290,10 +276,6 @@ class StoreService:
     def clear_cart(user) -> None:
         CartItem.objects.filter(cart__user=user).delete()
 
-    # ------------------------------------------------------------------
-    # Orders
-    # ------------------------------------------------------------------
-
     @staticmethod
     @transaction.atomic
     def create_order_from_cart(user, shipping_address: dict = None) -> Order:
@@ -305,20 +287,21 @@ class StoreService:
         Raises ValidationError if cart is empty or any item is out of stock.
         """
         cart = StoreService.get_or_create_cart(user)
+        # Lock the cart before reading it. A double click sends two requests at
+        # once; the second must wait and then find the cart empty, not order twice.
+        Cart.objects.select_for_update().get(pk=cart.pk)
         cart_items = list(
             CartItem.objects.filter(cart=cart).select_related("product")
         )
         if not cart_items:
             raise ValidationError({"cart": "Your cart is empty."})
 
-        # Lock products for update to prevent overselling
         product_ids = [item.product_id for item in cart_items]
         products_map = {
             p.id: p
-            for p in Product.objects.select_for_update().filter(pk__in=product_ids)
+            for p in Product.objects.select_for_update().filter(pk__in=product_ids).order_by("pk")
         }
 
-        # Validate stock
         for item in cart_items:
             product = products_map[item.product_id]
             if product.stock_quantity < item.quantity:
@@ -329,13 +312,11 @@ class StoreService:
                     }
                 )
 
-        # Calculate total from snapshotted prices
         total = sum(
             products_map[item.product_id].price * item.quantity
             for item in cart_items
         )
 
-        # Create Order
         order = Order.objects.create(
             user=user,
             status=Order.Status.PENDING,
@@ -343,7 +324,6 @@ class StoreService:
             shipping_address=shipping_address or {},
         )
 
-        # Create OrderItems (price snapshot) + decrement stock
         for item in cart_items:
             product = products_map[item.product_id]
             OrderItem.objects.create(
@@ -355,7 +335,6 @@ class StoreService:
             product.stock_quantity -= item.quantity
             product.save(update_fields=["stock_quantity"])
 
-        # Clear cart after successful order
         CartItem.objects.filter(cart=cart).delete()
 
         logger.info("Order created: %s for %s — total %s", order.id, user.email, total)
