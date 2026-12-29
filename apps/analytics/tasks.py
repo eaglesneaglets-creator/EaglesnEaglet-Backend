@@ -1,5 +1,5 @@
 """
-Analytics maintenance tasks (Phase 26-01).
+Analytics maintenance tasks.
 
 EngagementLog is an append-only firehose (one row per user action) that powers
 dashboard aggregates. Raw rows lose value once aggregated, so this task purges

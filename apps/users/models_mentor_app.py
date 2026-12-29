@@ -8,7 +8,7 @@ in separate tables and is preserved.
   * MentorApplication       — the application + lifecycle status.
   * MentorApplicationAudit  — immutable audit row of every transition.
 
-Mirrors the Phase 18 admin-role pattern (models_admin.py).
+Mirrors the admin-role pattern (models_admin.py).
 """
 
 from __future__ import annotations

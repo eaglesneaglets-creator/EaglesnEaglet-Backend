@@ -1,7 +1,5 @@
 """
 Authentication Views — register, login, logout, refresh, verify, password, current user
-
-Auto-extracted from monolithic views.py during Phase 11.5-04 split.
 """
 
 import logging

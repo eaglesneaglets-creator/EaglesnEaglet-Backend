@@ -1,7 +1,5 @@
 """
 Admin Views — KYC review, dashboard stats, user management
-
-Auto-extracted from monolithic views.py during Phase 11.5-04 split.
 """
 
 import logging

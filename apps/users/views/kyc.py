@@ -1,9 +1,5 @@
 """
 Mentor KYC Submission Views
-
-Auto-extracted from the monolithic views.py during Phase 11.5-04 split.
-Trimmed of copy-paste import bloat (audit maintainability item) — keep
-only what this file actually uses.
 """
 
 import logging

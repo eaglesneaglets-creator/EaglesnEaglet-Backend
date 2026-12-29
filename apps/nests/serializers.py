@@ -7,6 +7,7 @@ Resource, and Event models.
 
 from django.db.models import Prefetch
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.users.models import User
@@ -41,14 +42,8 @@ class UserMinimalSerializer(serializers.ModelSerializer):
         fields = ["id", "email", "first_name", "last_name", "full_name", "role", "avatar_url"]
         read_only_fields = fields
 
-    def get_avatar_url(self, obj):
-        """Delegate to User.avatar_url — the single fallback implementation.
-
-        Phase 32-01: this method previously carried its own copy of the chain
-        (avatar → profile_picture_url) and, unlike the model property, never fell
-        back to the KYC display_picture. Keeping the field name and shape identical
-        so Phase 28 mentor cards and every other nests consumer are unaffected.
-        """
+    def get_avatar_url(self, obj) -> str | None:
+        """Best available profile picture URL, or None."""
         return obj.avatar_url
 
 
@@ -64,10 +59,10 @@ class MentorProfileSerializer(serializers.Serializer):
     mentorship_types = serializers.SerializerMethodField()
     kyc_verified = serializers.SerializerMethodField()
 
-    def get_mentorship_types(self, obj):
+    def get_mentorship_types(self, obj) -> list[str]:
         return getattr(obj, "mentorship_types", None) or []
 
-    def get_kyc_verified(self, obj):
+    def get_kyc_verified(self, obj) -> bool:
         return getattr(obj, "status", None) == "approved"
 
 
@@ -87,6 +82,7 @@ class NestListSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "slug", "eagle", "created_at"]
 
+    @extend_schema_field(MentorProfileSerializer(allow_null=True))
     def get_mentor_profile(self, obj):
         """Embed the eagle's MentorKYC as a person-first profile, or None.
 
@@ -106,7 +102,7 @@ class DiscoveryObjectiveSerializer(serializers.Serializer):
     title = serializers.CharField()
     rule_summary = serializers.SerializerMethodField()
 
-    def get_rule_summary(self, obj):
+    def get_rule_summary(self, obj) -> str:
         # Local import avoids circular dependency with services <-> serializers.
         from .services import build_objective_rule_summary
         return build_objective_rule_summary(obj)
@@ -144,10 +140,11 @@ class NestDetailSerializer(serializers.ModelSerializer):
             "created_at", "updated_at",
         ]
 
+    @extend_schema_field(MentorProfileSerializer(allow_null=True))
     def get_mentor_profile(self, obj):
         """Embed the eagle's MentorKYC as a person-first profile, or None.
 
-        Same source/shape as NestListSerializer (Phase 28-01) so the mentor
+        Same source/shape as NestListSerializer so the mentor
         detail page renders the mentor, not the nest. Null-safe: a missing
         KYC row must not break the detail response.
         """
@@ -156,6 +153,7 @@ class NestDetailSerializer(serializers.ModelSerializer):
             return None
         return MentorProfileSerializer(kyc).data
 
+    @extend_schema_field(DiscoveryProgramSerializer(allow_null=True))
     def get_current_program(self, obj):
         # Pick first active program for this nest (single-active-per-nest invariant).
         # Uses prefetched programs queryset when available to avoid N+1.
@@ -219,7 +217,7 @@ class MembershipSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    def get_total_points(self, obj):
+    def get_total_points(self, obj) -> int:
         """Sum of all points earned by this user."""
         # The member list computes this in its own query (MembershipService.get_nest_members).
         if hasattr(obj, "member_points"):
@@ -231,7 +229,7 @@ class MembershipSerializer(serializers.ModelSerializer):
         ).aggregate(total=Sum("points"))
         return result["total"] or 0
 
-    def get_current_module(self, obj):
+    def get_current_module(self, obj) -> str | None:
         """Title of the most recently accessed module in this nest."""
         if hasattr(obj, "latest_module"):
             return obj.latest_module
@@ -296,7 +294,7 @@ class NestPostSerializer(serializers.ModelSerializer):
     comments = serializers.SerializerMethodField()
     liked_by_me = serializers.SerializerMethodField()
 
-    def get_liked_by_me(self, obj):
+    def get_liked_by_me(self, obj) -> bool:
         request = self.context.get("request")
         if not request or not request.user.is_authenticated:
             return False
@@ -305,6 +303,7 @@ class NestPostSerializer(serializers.ModelSerializer):
             return obj.liked_by_me
         return obj.likes.filter(user=request.user).exists()
 
+    @extend_schema_field(NestPostCommentSerializer(many=True))
     def get_comments(self, obj):
         # The feed prefetches these for the whole page (CommunityService.get_nest_posts).
         if hasattr(obj, "top_level_comments"):

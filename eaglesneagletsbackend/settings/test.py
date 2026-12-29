@@ -108,3 +108,9 @@ SIMPLE_JWT['REFRESH_TOKEN_LIFETIME'] = timedelta(days=7)
 SECURE_SSL_REDIRECT = False
 SESSION_COOKIE_SECURE = False
 CSRF_COOKIE_SECURE = False
+
+# The hashed file names of production exist only after collectstatic.
+STORAGES = {
+    **STORAGES,
+    'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+}

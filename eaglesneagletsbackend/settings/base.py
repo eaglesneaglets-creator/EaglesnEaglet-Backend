@@ -30,6 +30,7 @@ THIRD_PARTY_APPS = [
     'corsheaders',
     'django_filters',
     'drf_spectacular',
+    'drf_spectacular_sidecar',
     'django_redis',
     'cloudinary_storage',
     'cloudinary',
@@ -163,7 +164,7 @@ REST_FRAMEWORK = {
         'refresh': '20/minute',
     },
     'EXCEPTION_HANDLER': 'core.exceptions.handlers.custom_exception_handler',
-    'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
+    'DEFAULT_SCHEMA_CLASS': 'core.api_docs.schema.DocumentedSchema',
     'DEFAULT_RENDERER_CLASSES': [
         'rest_framework.renderers.JSONRenderer',
     ],
@@ -204,6 +205,29 @@ SPECTACULAR_SETTINGS = {
     'SERVE_PERMISSIONS': ['core.permissions.IsAdmin'],  # opened up in settings/local.py
     'COMPONENT_SPLIT_REQUEST': True,
     'SCHEMA_PATH_PREFIX': r'/api/v[0-9]',
+    # Swagger UI is served from here: the CSP blocks scripts from other sites.
+    'SWAGGER_UI_DIST': 'SIDECAR',
+    'SWAGGER_UI_FAVICON_HREF': 'SIDECAR',
+    'SWAGGER_UI_SETTINGS': {
+        'deepLinking': True, 'filter': True, 'docExpansion': 'none', 'defaultModelsExpandDepth': 0,
+    },
+    'PREPROCESSING_HOOKS': ['core.api_docs.schema.drop_hidden'],
+    # Lists of allowed values that would otherwise get a made-up name.
+    'ENUM_NAME_OVERRIDES': {
+        'UserRoleEnum': 'apps.users.models.User.Role',
+        'UserStatusEnum': 'apps.users.models.User.Status',
+        'KYCStatusEnum': 'apps.users.models.MentorKYC.VerificationStatus',
+        'ExpertiseEnum': 'apps.users.constants.EXPERTISE_CHOICES',
+        'MentorshipInterestEnum': 'apps.users.constants.MENTORSHIP_INTEREST_CHOICES',
+        'NestMemberRoleEnum': 'apps.nests.models.NestMembership.MemberRole',
+        'NestMemberStatusEnum': 'apps.nests.models.NestMembership.Status',
+        'ProgramStatusEnum': 'apps.nests.models_program.Program.Status',
+        'CampaignStatusEnum': 'apps.donations.models.Campaign.Status',
+        'DonationStatusEnum': 'apps.donations.models.Donation.Status',
+        'DonationFrequencyEnum': 'apps.donations.models.Donation.Frequency',
+        'ProductStatusEnum': 'apps.store.models.Product.Status',
+        'OrderStatusEnum': 'apps.store.models.Order.Status',
+    },
 }
 
 

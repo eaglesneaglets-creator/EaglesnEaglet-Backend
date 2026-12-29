@@ -1,5 +1,5 @@
 """
-Admin nest oversight service + activity helpers (Phase 27-01).
+Admin nest oversight service + activity helpers.
 
 Kept apart from services.py (mentor/eaglet domain logic) so the admin surface
 is easy to find and doesn't bloat the core service.

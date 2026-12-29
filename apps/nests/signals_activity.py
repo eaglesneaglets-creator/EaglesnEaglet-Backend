@@ -1,5 +1,5 @@
 """
-Nest activity signals (Phase 27-01).
+Nest activity signals.
 
 Populate the NestActivity audit trail on the events an admin cares about:
 member joins/leaves, content shared, posts created. Admin-initiated events

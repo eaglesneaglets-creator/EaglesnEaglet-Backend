@@ -5,7 +5,7 @@ THE single place a WebSocket resolves a token to a user. Both consumers
 
 Why this file exists
 --------------------
-Phase 26-01 moved suspension enforcement into the HTTP auth layer
+Suspension is enforced in the HTTP auth layer
 (`core.authentication.CookieJWTAuthentication.get_user`) rather than a
 permission class, because DRF's per-view ``permission_classes`` fully REPLACE
 the defaults and ~87 views would have bypassed a permission-layer check.

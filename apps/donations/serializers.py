@@ -7,6 +7,7 @@ Input validation and output formatting for the donations API.
 import re
 from decimal import Decimal
 
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from .models import Campaign, Donation
@@ -97,6 +98,7 @@ class CampaignDetailSerializer(serializers.ModelSerializer):
     def get_created_by_name(self, obj: Campaign) -> str:
         return obj.created_by.full_name or obj.created_by.email
 
+    @extend_schema_field(RecentDonorSerializer(many=True))
     def get_recent_donors(self, obj: Campaign):
         recent = obj.donations.filter(
             status=Donation.Status.SUCCESS

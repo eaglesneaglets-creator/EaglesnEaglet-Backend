@@ -10,6 +10,35 @@ from rest_framework_simplejwt.tokens import RefreshToken
 User = get_user_model()
 
 
+@pytest.fixture(autouse=True)
+def answers_match_the_docs(monkeypatch):
+    """Fail a test when a successful API answer differs from ``core/api_docs/endpoints.py``."""
+    from rest_framework.schemas.generators import EndpointEnumerator
+    from rest_framework.views import APIView
+
+    from core.api_docs.schema import find
+    from core.api_docs.shapes import mismatch
+
+    finalize = APIView.finalize_response
+    to_path = EndpointEnumerator(patterns=[]).get_path_from_regex
+    problems = []
+
+    def check(view, request, response, *args, **kwargs):
+        response = finalize(view, request, response, *args, **kwargs)
+        doc = request.resolver_match and find(request.method, to_path(request.resolver_match.route))
+        if doc and response.status_code < 300 and hasattr(response, 'data'):
+            name = f'{request.method} {request.path}'
+            if response.status_code not in (doc.status, doc.repeat_status):
+                problems.append(f'{name}: status {response.status_code}, not {doc.status}')
+            elif doc.response() is not None and (reason := mismatch(doc.response(), response.data)):
+                problems.append(f'{name}: {reason}')
+        return response
+
+    monkeypatch.setattr(APIView, 'finalize_response', check)
+    yield
+    assert not problems, 'Update core/api_docs/endpoints.py:\n' + '\n'.join(problems)
+
+
 @pytest.fixture
 def api_client():
     """Return an unauthenticated API client."""

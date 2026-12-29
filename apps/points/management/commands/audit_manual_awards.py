@@ -1,5 +1,5 @@
 """
-Audit historical manual point awards against the current PointsPolicy (Phase 31-01).
+Audit historical manual point awards against the current PointsPolicy.
 
 REPORT ONLY — this command never writes. `PointTransaction` is an append-only
 ledger ("Never update or delete"), so any correction must be a *compensating

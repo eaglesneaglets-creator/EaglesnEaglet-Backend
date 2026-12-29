@@ -203,8 +203,8 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampMixin):
         return f'{self.first_name} {self.last_name}'.strip()
 
     @property
-    def avatar_url(self):
-        """Best available profile picture URL, or None (Phase 32-01).
+    def avatar_url(self) -> str | None:
+        """Best available profile picture URL, or None.
 
         THE single implementation of the avatar fallback chain — serializers must
         expose this property rather than re-deriving it. Before this existed the
@@ -300,7 +300,7 @@ class User(AbstractBaseUser, PermissionsMixin, TimestampMixin):
 
         Branched by role:
           - EAGLE (mentor): is_active + mentor_kyc approved + 30 days post-approval
-          - EAGLET (mentee, Phase 22): is_active + mentee_kyc approved + Level >= 3
+          - EAGLET (mentee): is_active + mentee_kyc approved + Level >= 3
             + at least one completed ProgramEnrollment
           - admin / visitor / anything else: blocked
 

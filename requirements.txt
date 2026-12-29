@@ -42,6 +42,7 @@ django_celery_results==2.6.0
 djangorestframework==3.18.2
 djangorestframework_simplejwt==5.5.1
 drf-spectacular==0.29.0
+drf-spectacular-sidecar==2026.10.1
 factory_boy==3.3.3
 Faker==40.4.0
 filelock==4.7.0

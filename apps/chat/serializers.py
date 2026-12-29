@@ -1,17 +1,31 @@
 """Chat serializers — read-only output shapes for the REST API."""
 
+from drf_spectacular.utils import extend_schema_field, extend_schema_serializer
 from rest_framework import serializers
 
 from apps.users.models import User
 from .models import Conversation, Message
 
+LAST_MESSAGE = {
+    "type": "object",
+    "nullable": True,
+    "properties": {
+        "id": {"type": "string", "format": "uuid"},
+        "content": {"type": "string"},
+        "sender_id": {"type": "string", "format": "uuid", "nullable": True},
+        "created_at": {"type": "string", "format": "date-time"},
+    },
+}
 
+
+# The nests app has a serializer of the same name with other fields.
+@extend_schema_serializer(component_name="ChatUser")
 class UserMinimalSerializer(serializers.ModelSerializer):
     full_name = serializers.SerializerMethodField()
     # Always use User.avatar_url; never re-derive the fallback chain here.
     avatar_url = serializers.ReadOnlyField()
 
-    def get_full_name(self, obj):
+    def get_full_name(self, obj) -> str:
         return f"{obj.first_name} {obj.last_name}".strip()
 
     class Meta:
@@ -32,7 +46,7 @@ class MessageSerializer(serializers.ModelSerializer):
     # Use SerializerMethodField so DRF reliably serializes it.
     is_deleted = serializers.SerializerMethodField()
 
-    def get_is_deleted(self, obj):
+    def get_is_deleted(self, obj) -> bool:
         return obj.is_deleted  # reads SoftDeleteMixin @property
 
     class Meta:
@@ -59,6 +73,7 @@ class ConversationSerializer(serializers.ModelSerializer):
             "unread_count", "created_at", "updated_at",
         ]
 
+    @extend_schema_field(LAST_MESSAGE)
     def get_last_message(self, obj):
         # The list view has already fetched these (ChatService.get_user_conversations).
         if hasattr(obj, "newest_message"):
@@ -74,7 +89,7 @@ class ConversationSerializer(serializers.ModelSerializer):
             "created_at": msg.created_at.isoformat(),
         }
 
-    def get_unread_count(self, obj):
+    def get_unread_count(self, obj) -> int:
         if hasattr(obj, "unread_total"):
             return obj.unread_total
         request = self.context.get("request")

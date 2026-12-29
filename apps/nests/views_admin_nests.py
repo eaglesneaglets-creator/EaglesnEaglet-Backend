@@ -1,5 +1,5 @@
 """
-Admin nest oversight views (Phase 27-01).
+Admin nest oversight views.
 
 Superadmin-only platform-wide nest management. Kept separate from views.py
 (mentor/eaglet surface). Mounted under /api/v1/admin/nests/.

@@ -1,7 +1,5 @@
 """
 User Profile + Onboarding + Upload Views
-
-Auto-extracted from monolithic views.py during Phase 11.5-04 split.
 """
 
 import logging
@@ -463,7 +461,7 @@ class UploadDisplayPictureView(APIView):
 
 class AvatarView(APIView):
     """
-    Profile avatar — upload or remove (Phase 32-01).
+    Profile avatar — upload or remove.
 
     POST   /api/v1/auth/me/avatar/   (multipart: avatar|file)
     DELETE /api/v1/auth/me/avatar/
@@ -471,7 +469,7 @@ class AvatarView(APIView):
     DELIBERATELY NO KYC STATUS CHECK. This is a *profile* field, not a KYC field.
     `UploadDisplayPictureView` above intentionally blocks once KYC is
     approved/submitted/under_review because `display_picture` is an identity
-    verification artifact (a Phase 21 immutability contract) — but that lock meant
+    verification artifact — but that lock meant
     every fully-onboarded user was unable to change their photo at all. Do NOT add a
     status gate here; the two concerns are separate by design.
 

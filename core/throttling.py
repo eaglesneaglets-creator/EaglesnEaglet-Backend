@@ -59,7 +59,7 @@ class RegisterRateThrottle(SimpleRateThrottle):
 
 class RefreshRateThrottle(SimpleRateThrottle):
     """
-    Throttling for the JWT token-refresh endpoint (Phase 26-01).
+    Throttling for the JWT token-refresh endpoint.
 
     The refresh endpoint is unauthenticated (it reads the httpOnly refresh
     cookie), so a stolen refresh token could otherwise spin fresh access tokens

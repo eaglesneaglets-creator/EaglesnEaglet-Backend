@@ -180,10 +180,10 @@ class UserSerializer(serializers.ModelSerializer):
             'completed_tours', 'created_at', 'last_login',
         ]
 
-    def get_has_password(self, obj):
+    def get_has_password(self, obj) -> bool:
         return obj.has_usable_password()
 
-    def get_kyc_status(self, obj):
+    def get_kyc_status(self, obj) -> str | None:
         """KYC status, served from a select_related() cache when one exists.
 
         Reverse one-to-one accessors raise RelatedObjectDoesNotExist when the row
@@ -675,10 +675,10 @@ class MentorKYCListSerializer(serializers.ModelSerializer):
             'created_at',
         ]
 
-    def get_display_picture_url(self, obj):
+    def get_display_picture_url(self, obj) -> str | None:
         return obj.display_picture or None
 
-    def get_days_pending(self, obj):
+    def get_days_pending(self, obj) -> int | None:
         """Calculate days since submission."""
         if obj.submitted_at:
             from django.utils import timezone
@@ -686,7 +686,7 @@ class MentorKYCListSerializer(serializers.ModelSerializer):
             return delta.days
         return None
 
-    def get_priority(self, obj):
+    def get_priority(self, obj) -> str:
         """Determine priority based on wait time."""
         days = self.get_days_pending(obj)
         if days is None:
@@ -756,7 +756,7 @@ class MentorKYCDetailSerializer(PrivateDocumentFieldsMixin, serializers.ModelSer
             'created_at', 'updated_at',
         ]
 
-    def get_days_pending(self, obj):
+    def get_days_pending(self, obj) -> int | None:
         """Calculate days since submission."""
         if obj.submitted_at:
             from django.utils import timezone
@@ -764,13 +764,13 @@ class MentorKYCDetailSerializer(PrivateDocumentFieldsMixin, serializers.ModelSer
             return delta.days
         return None
 
-    def get_display_picture_url(self, obj):
+    def get_display_picture_url(self, obj) -> str | None:
         """Get the full URL for the display picture."""
         if obj.display_picture:
             return obj.display_picture.url if hasattr(obj.display_picture, 'url') else str(obj.display_picture)
         return None
 
-    def get_cv_url(self, obj):
+    def get_cv_url(self, obj) -> str | None:
         return signed_document_url(obj.cv)
 
 
@@ -1050,7 +1050,7 @@ class MenteeKYCListSerializer(serializers.ModelSerializer):
             'created_at',
         ]
 
-    def get_days_pending(self, obj):
+    def get_days_pending(self, obj) -> int | None:
         """Calculate days since submission."""
         if obj.submitted_at:
             from django.utils import timezone
@@ -1058,7 +1058,7 @@ class MenteeKYCListSerializer(serializers.ModelSerializer):
             return delta.days
         return None
 
-    def get_priority(self, obj):
+    def get_priority(self, obj) -> str:
         """Determine priority based on wait time."""
         days = self.get_days_pending(obj)
         if days is None:
@@ -1112,7 +1112,7 @@ class MenteeKYCDetailSerializer(PrivateDocumentFieldsMixin, serializers.ModelSer
             'created_at', 'updated_at',
         ]
 
-    def get_days_pending(self, obj):
+    def get_days_pending(self, obj) -> int | None:
         """Calculate days since submission."""
         if obj.submitted_at:
             from django.utils import timezone

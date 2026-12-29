@@ -1,9 +1,5 @@
 """
 Account Settings — email change, account deletion.
-
-Auto-extracted from the monolithic views.py during Phase 11.5-04 split.
-Trimmed of the copy-paste import bloat from the original split (audit
-maintainability item) — keep only what this file actually uses.
 """
 
 import logging

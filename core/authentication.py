@@ -84,7 +84,7 @@ class CookieJWTAuthentication(JWTAuthentication):
         return path in self.SUSPENDED_ALLOWED_PATHS
 
     def get_user(self, validated_token, request=None):
-        """Resolve the token's user, rejecting suspended accounts (Phase 26-01).
+        """Resolve the token's user, rejecting suspended accounts.
 
         Enforcing suspension HERE (not only via the IsNotSuspended permission)
         is deliberate: DRF's per-view ``permission_classes`` fully REPLACE the

@@ -5,6 +5,8 @@ Read and write serializers for point transactions, leaderboard,
 badges, and configuration.
 """
 
+from datetime import datetime
+
 from rest_framework import serializers
 
 
@@ -93,11 +95,11 @@ class LeaderboardEntrySerializer(serializers.Serializer):
     avatar_url = serializers.SerializerMethodField()
     total_points = serializers.IntegerField()
 
-    def get_user(self, obj):
+    def get_user(self, obj) -> dict[str, str]:
         return {"id": obj.get("user__id")}
 
-    def get_avatar_url(self, obj):
-        """Resolve the avatar from the aggregate's columns (Phase 32-01).
+    def get_avatar_url(self, obj) -> str | None:
+        """Resolve the avatar from the aggregate's columns.
 
         The leaderboard is a `.values()` aggregate of dicts, not model instances, so
         `User.avatar_url` isn't callable here. Mirrors that property's precedence
@@ -146,14 +148,14 @@ class BadgeSerializer(serializers.ModelSerializer):
         )
         return earned.get(obj.id)
 
-    def get_earned(self, obj):
+    def get_earned(self, obj) -> bool:
         return self._get_user_badge(obj) is not None
 
-    def get_earned_at(self, obj):
+    def get_earned_at(self, obj) -> datetime | None:
         ub = self._get_user_badge(obj)
         return ub.earned_at if ub else None
 
-    def get_progress(self, obj):
+    def get_progress(self, obj) -> int:
         from apps.points.services import PointService
         stats = self._for_current_user("_badge_stats", PointService._build_badge_stats)
         return stats.get(obj.criteria_type, 0)

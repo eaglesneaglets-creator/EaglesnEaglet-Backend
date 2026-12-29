@@ -5,6 +5,8 @@ Read and write serializers for Content modules, items, assignments,
 progress, and submissions.
 """
 
+from drf_spectacular.helpers import lazy_serializer
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.nests.serializers import UserMinimalSerializer
@@ -59,7 +61,7 @@ class ContentModuleListSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    def get_has_quiz(self, obj):
+    def get_has_quiz(self, obj) -> bool:
         return hasattr(obj, "quiz")
 
 
@@ -84,7 +86,7 @@ class ContentModuleDetailSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    def get_has_quiz(self, obj):
+    def get_has_quiz(self, obj) -> bool:
         return hasattr(obj, "quiz")
 
 
@@ -140,7 +142,7 @@ class AssignmentSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    def get_my_submission_status(self, obj):
+    def get_my_submission_status(self, obj) -> str | None:
         request = self.context.get("request")
         if not request or not request.user.is_authenticated:
             return None
@@ -161,6 +163,9 @@ class AssignmentDetailSerializer(AssignmentSerializer):
         fields = [*AssignmentSerializer.Meta.fields, "latest_submission", "submissions_left"]
         read_only_fields = fields
 
+    @extend_schema_field(
+        lazy_serializer("apps.content.serializers.AssignmentSubmissionSerializer")(allow_null=True)
+    )
     def get_latest_submission(self, obj):
         submission = (
             obj.submissions.filter(user=self.context["request"].user)
@@ -170,7 +175,7 @@ class AssignmentDetailSerializer(AssignmentSerializer):
         )
         return AssignmentSubmissionSerializer(submission).data if submission else None
 
-    def get_submissions_left(self, obj):
+    def get_submissions_left(self, obj) -> int | None:
         from .services import ProgressService
         return ProgressService.submissions_left(self.context["request"].user, obj)
 
@@ -352,7 +357,7 @@ class AssignmentMinimalSerializer(serializers.ModelSerializer):
         model = Assignment
         fields = ["id", "title", "nest_name", "assignment_type", "points_value"]
 
-    def get_nest_name(self, obj):
+    def get_nest_name(self, obj) -> str | None:
         if obj.nest:
             return obj.nest.name
         if obj.module and obj.module.nest:

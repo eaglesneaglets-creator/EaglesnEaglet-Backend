@@ -112,7 +112,7 @@ class PointsViewSet(ViewSet):
         permission_classes=[IsAuthenticated, IsEagleOrAdmin],
     )
     def award_budget(self, request):
-        """Remaining manual-award allowance for the caller (Phase 31-01).
+        """Remaining manual-award allowance for the caller.
 
         Lets the Award modal show the budget BEFORE submitting, rather than
         surprising the mentor with a rejection.
@@ -220,7 +220,7 @@ class PointConfigViewSet(ViewSet):
 
 
 class PointsPolicyViewSet(ViewSet):
-    """Manual-award governance policy — Admin Settings surface (Phase 31-01).
+    """Manual-award governance policy — Admin Settings surface.
 
     Superadmin-only, mirroring PointConfigViewSet: scoped (dual-role) admins must
     not be able to raise the ceiling that governs them.
