@@ -1,0 +1,4 @@
+version: v1.25.0
+# Without this, Snyk assumes Python 3.7 and reports old package versions we do not use.
+language-settings:
+  python: "3.12"
